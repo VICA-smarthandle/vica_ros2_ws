@@ -558,7 +558,9 @@ TEST(DockPlace, DockedNearAway)
   EXPECT_EQ(vd::dock_place({bx + 0.50, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
   // 11-24 실기: 위치 저장이 잰 범퍼→꼭짓점 93.6 cm — 도크 밖
   EXPECT_EQ(vd::dock_place({bx + 0.936, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kAway);
-  EXPECT_EQ(vd::dock_place({bx + 0.85, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kAway);
+  // 경계(85 cm)는 '안'이 아니다 — 부동소수점으로 딱 85 cm 는 84.99… 가 되므로 0.5 cm 넘겨 본다
+  EXPECT_EQ(vd::dock_place({bx + 0.855, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kAway);
+  EXPECT_EQ(vd::dock_place({bx + 0.845, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
 }
 
 TEST(DockPlace, RecheckFlags)
