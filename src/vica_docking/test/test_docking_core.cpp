@@ -552,6 +552,8 @@ TEST(DockPlace, DockedNearAway)
   const double bx = 0.151;
   EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
   EXPECT_EQ(vd::dock_place({bx + 0.19, 0.049, vd::rad(4.9)}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
+  // 방향 5.0° 는 도킹 성공 기준(ok_th_deg 5°, 이하)과 같이 도크 안
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, vd::rad(5.0)}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
   // 도크 안 거리지만 좌우 6 cm·방향 6° 어긋남 — 도크 안이 아니라 근처
   EXPECT_EQ(vd::dock_place({bx + 0.14, 0.06, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
   EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, vd::rad(6.0)}, bx, 14.0, 85.0), vd::DockPlace::kNear);
@@ -565,21 +567,51 @@ TEST(DockPlace, DockedNearAway)
 
 TEST(DockPlace, RecheckFlags)
 {
-  const auto in = vd::recheck_flags(vd::DockPlace::kDocked, 20);
-  ASSERT_TRUE(in.has_value());
-  EXPECT_TRUE(in->docked && in->near && !in->pending);
-  const auto near = vd::recheck_flags(vd::DockPlace::kNear, 20);
-  ASSERT_TRUE(near.has_value());
-  EXPECT_TRUE(!near->docked && near->near && !near->pending);   // 나오다 멈춤은 지운다
-  const auto away = vd::recheck_flags(vd::DockPlace::kAway, 20);
-  ASSERT_TRUE(away.has_value());
-  EXPECT_TRUE(!away->docked && !away->near && !away->pending);
-  // V자를 못 봤다: 스캔이 10 장 넘게 왔으면 도크 밖, 덜 왔으면(라이다 꺼짐) 판단하지 않는다
-  const auto unseen = vd::recheck_flags(std::nullopt, 20);
-  ASSERT_TRUE(unseen.has_value());
-  EXPECT_TRUE(!unseen->docked && !unseen->near && !unseen->pending);
-  EXPECT_FALSE(vd::recheck_flags(std::nullopt, 9).has_value());
-  EXPECT_FALSE(vd::recheck_flags(std::nullopt, 0).has_value());
-  // 안정되게 봤으면 스캔 수와 무관
-  EXPECT_TRUE(vd::recheck_flags(vd::DockPlace::kDocked, 5).has_value());
+  const double T = 14.0, U = 85.0;
+  const vd::DockFlags docked{true, true, false}, near{false, true, false}, pending_turn{false, false, true},
+  none{};
+  auto stable = [](vd::DockPlace p, int scans = 20) {
+      vd::RecheckSeen s;
+      s.stable = p;
+      s.nearest_apex_m = 0.5;
+      s.scans = scans;
+      return s;
+    };
+  auto shaky = [](double apex, int scans = 20) {
+      vd::RecheckSeen s;
+      s.nearest_apex_m = apex;
+      s.scans = scans;
+      return s;
+    };
+  auto unseen = [](int scans = 20) {
+      vd::RecheckSeen s;
+      s.scans = scans;
+      return s;
+    };
+  auto is = [](const std::optional<vd::DockFlags> & f, bool d, bool n, bool p) {
+      return f && f->docked == d && f->near == n && f->pending == p;
+    };
+  // 안정되게 봤으면 본 대로 — 나오다 멈춤은 지운다. 스캔 수와 무관
+  EXPECT_TRUE(is(vd::recheck_flags(stable(vd::DockPlace::kDocked, 5), none, std::nullopt, T, U), true, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(stable(vd::DockPlace::kNear), pending_turn, std::nullopt, T, U), false, true, false));
+  // 11-24 실기 장면 1: 낡은 '도크 안' + 93.6 cm 에서 봄 → 모두 지움
+  EXPECT_TRUE(is(vd::recheck_flags(stable(vd::DockPlace::kAway), docked, std::nullopt, T, U), false, false, false));
+
+  // 스캔이 덜 왔다(라이다 꺼짐) — 판단하지 않는다
+  EXPECT_FALSE(vd::recheck_flags(unseen(9), docked, 3.0, T, U).has_value());
+
+  // 흔들려 봄(11-24 검토 ④): 도크 안 거리면 그대로, 85 cm 안이면 근처, 그 밖이면 못 본 것과 같다
+  EXPECT_FALSE(vd::recheck_flags(shaky(0.15), none, std::nullopt, T, U).has_value());
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.60), docked, std::nullopt, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.95), docked, 3.0, T, U), false, false, false));
+
+  // 못 봄(11-24 검토 ③): 도크 안·나오다 멈춤은 지우되, 근처는 V자만으로 내리지 않는다
+  // 11-24 장면 2: 회전 중 나오다 멈춤(근처 아님) → 보통 상태
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), pending_turn, 0.9, T, U), false, false, false));
+  // 낡은 '도크 안' + 도크를 등지고 가까이 놓임 → 근처로 남김(도크 앞 회전 막음)
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 1.2, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), near, std::nullopt, T, U), false, true, false));
+  // 사람이 잡은 초기 위치가 꼭짓점에서 1.5 m 넘게 떨어졌으면 근처도 내린다
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 1.6, T, U), false, false, false));
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), near, 2.4, T, U), false, false, false));
 }

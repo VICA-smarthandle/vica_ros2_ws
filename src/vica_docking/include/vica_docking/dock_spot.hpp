@@ -60,8 +60,13 @@ enum class DockPlace { kDocked, kNear, kAway };
 // 도크 근처 = 범퍼→꼭짓점이 until_cm(해제 후진 거리) 안 — 그 밖이면 제자리 회전해도 손잡이가 안 닿는다.
 DockPlace dock_place(const DockPose & p, double bumper_x, double target_cm, double until_cm);
 
-// 초기 위치를 받은 뒤 다시 본 결과로 정할 도크 상태(11-24). seen = 안정되게 본 V자의 자리, 못 봤으면 nullopt.
-// 못 봤어도 스캔이 min_scans 장 이상 왔으면 도크 밖이다. 스캔이 덜 왔으면(라이다 꺼짐 등) nullopt = 그대로 둔다.
+// 초기 위치를 받은 뒤 도크 상태를 다시 정한다(11-24). nullopt = 판단하지 않고 그대로 둔다.
+//   안정되게 봄(5번 연속 같은 자리) → 그 자리대로.
+//   스캔이 min_scans 장 안 옴(라이다 꺼짐 등) → 그대로.
+//   흔들려 봄: 가장 가까운 범퍼→꼭짓점이 도크 안 거리 → 그대로(도크 안일 수 있다) / 85 cm 안 → 근처.
+//   못 봄(또는 85 cm 밖에서만 흔들림) → 도크 안·나오다 멈춤은 아니다. 근처는 V자만으로 내리지 않는다 — 사람이 가리거나
+//     도크를 등지고 놓였을 수 있고, 내리면 도크 앞에서 Nav2 가 제자리 회전한다(11-19 원칙). 사람이 잡은 초기 위치가
+//     꼭짓점에서 far_m 넘게 떨어졌을 때만 내린다(근처 = 꼭짓점에서 몸 중심 ≈1.0 m 안, 초기 위치 오차 0.5 m 여유).
 // 나오다 멈춤(pending)은 늘 지운다 — 도크 안이면 새로 나오기, 근처면 [도킹 시작][도크에서 나오기]로 충분하다.
 struct DockFlags
 {
@@ -69,6 +74,14 @@ struct DockFlags
   bool near{false};
   bool pending{false};
 };
-std::optional<DockFlags> recheck_flags(std::optional<DockPlace> seen, int scans, int min_scans = 10);
+struct RecheckSeen
+{
+  std::optional<DockPlace> stable;        // 5번 연속 같은 자리로 본 V자
+  std::optional<double> nearest_apex_m;   // 한 번이라도 본 V자 중 가장 가까운 범퍼→꼭짓점(흔들려도)
+  int scans{0};
+};
+std::optional<DockFlags> recheck_flags(
+  const RecheckSeen & seen, const DockFlags & prev, std::optional<double> user_dist_m, double target_cm,
+  double until_cm, int min_scans = 10, double far_m = 1.5);
 
 }  // namespace vica_docking

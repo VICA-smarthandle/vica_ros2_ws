@@ -16,6 +16,7 @@
 //   /vica/dock/get       저장된 도크 위치(JSON)
 //   /vica/dock/delete    도크 위치 지우기
 // 상태  /vica/dock/state   std_msgs/String JSON, transient_local(바뀔 때만 발행)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -24,6 +25,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -212,6 +214,7 @@ private:
     holding_ = false;   // 앞 일의 '막혀 기다림' 표시를 넘기지 않는다
     find_streak_ = 0;
     find_scans_ = 0;
+    find_nearest_ = std::numeric_limits<double>::infinity();
     find_det_.reset();
     finder_ = std::make_unique<vd::VDetector>();
     auto opt = rclcpp::SubscriptionOptions();
@@ -527,6 +530,7 @@ private:
         return;
       }
       const auto p = vd::pose_in_dock(*det);
+      find_nearest_ = std::min(find_nearest_, p.x - geom_.bumper_x);   // 다시 확인: 흔들려도 본 가장 가까운 거리
       if (job_ == Job::kRegister) {   // 5번 연속은 못 맞춰도 '보이긴 했다'를 알려 주려고(11-19)
         ++reg_seen_;
         reg_last_ = det;
@@ -919,17 +923,23 @@ private:
         RCLCPP_INFO(
           get_logger(), "켜질 때 도크 안: 범퍼→꼭짓점 %.1f cm 좌우 %+.1f cm", bumper_apex * 100.0,
           p.y * 100.0);
-        begin_pose_init_locked(PoseInit::kForce, p);
+        if (boot_user_pose_) {
+          RCLCPP_INFO(get_logger(), "사람이 초기 위치를 잡아 AMCL 을 도크 위치로 잡지 않음");
+        } else {
+          begin_pose_init_locked(PoseInit::kForce, p);
+        }
       } else {
         near_dock_ = place == vd::DockPlace::kNear;
       }
       job_ = Job::kNone;
+      boot_user_pose_ = false;
       release_subs_locked();
       publish_state_locked();
       return;
     }
     if (now - job_t0_ > boot_check_s_) {
       job_ = Job::kNone;
+      boot_user_pose_ = false;
       release_subs_locked();
       publish_state_locked();
     }
@@ -943,27 +953,34 @@ private:
   // AMCL 초기 위치는 잡지 않는다(사람이 방금 잡았다).
   void recheck_tick_locked(double now)
   {
-    std::optional<vd::DockPlace> seen;
-    double bumper_apex = 0.0;
+    vd::RecheckSeen seen;
+    seen.scans = find_scans_;
     if (find_streak_ >= 5 && find_det_) {
-      seen = vd::dock_place(find_pose_, geom_.bumper_x, ap_.target_cm, up_.until_cm);
-      bumper_apex = find_pose_.x - geom_.bumper_x;
+      seen.stable = vd::dock_place(find_pose_, geom_.bumper_x, ap_.target_cm, up_.until_cm);
     } else if (now - job_t0_ < recheck_s_) {
       return;   // 더 본다
-    } else if (find_det_) {
-      // 보이긴 했는데 5번 연속 같은 자리로 맞지 않았다 — 도크 안을 잘못 지우지 않게 그대로 둔다
-      RCLCPP_WARN(get_logger(), "도크 상태 다시 확인: V자가 흔들려 판단 못 함 — 그대로 둔다");
-      job_ = Job::kNone;
-      release_subs_locked();
-      publish_state_locked();
-      return;
     }
+    if (find_det_) {
+      seen.nearest_apex_m = seen.stable ? find_pose_.x - geom_.bumper_x : find_nearest_;
+    }
+    // 사람이 잡은 초기 위치 → 꼭짓점 거리(지도). V자를 못 봤을 때 '근처'를 내릴지에만 쓴다.
+    std::optional<double> user_dist;
+    if (user_pose_) {
+      const auto spot = vd::read_dock_spot(dock_yaml_);
+      if (spot && spot->map_id == map_id_) {
+        user_dist = std::hypot(user_pose_->x - spot->apex_x, user_pose_->y - spot->apex_y);
+      }
+    }
+    const vd::DockFlags prev{docked_, near_dock_, undock_pending_};
     const auto before = dock_label(docked_, near_dock_, undock_pending_);
-    const auto f = vd::recheck_flags(seen, find_scans_);
+    const auto f = vd::recheck_flags(seen, prev, user_dist, ap_.target_cm, up_.until_cm);
+    const std::string what = seen.stable ? fmt("범퍼→꼭짓점 %.1f cm", *seen.nearest_apex_m * 100.0) :
+      seen.nearest_apex_m ? fmt("V자가 흔들림, 가장 가까이 %.1f cm", *seen.nearest_apex_m * 100.0) :
+      "V자 안 보임, 스캔 " + std::to_string(find_scans_) + " 장";
+    const std::string where = user_dist ? fmt(" · 초기 위치→꼭짓점 %.2f m", *user_dist) : std::string();
     if (!f) {
       RCLCPP_WARN(
-        get_logger(), "도크 상태 다시 확인: 스캔이 %d 장만 와서 판단 못 함 — 그대로 둔다(%s)", find_scans_,
-        before);
+        get_logger(), "도크 상태 다시 확인: 판단 못 함 — %s 그대로(%s%s)", before, what.c_str(), where.c_str());
     } else {
       docked_ = f->docked;
       near_dock_ = f->near;
@@ -971,15 +988,9 @@ private:
       if (!undock_pending_) {
         pending_turn_only_ = false;
       }
-      const auto after = dock_label(docked_, near_dock_, undock_pending_);
-      if (seen) {
-        RCLCPP_INFO(
-          get_logger(), "도크 상태 다시 확인: %s → %s(범퍼→꼭짓점 %.1f cm)", before, after,
-          bumper_apex * 100.0);
-      } else {
-        RCLCPP_INFO(
-          get_logger(), "도크 상태 다시 확인: %s → %s(V자 안 보임, 스캔 %d 장)", before, after, find_scans_);
-      }
+      RCLCPP_INFO(
+        get_logger(), "도크 상태 다시 확인: %s → %s(%s%s)", before,
+        dock_label(docked_, near_dock_, undock_pending_), what.c_str(), where.c_str());
     }
     job_ = Job::kNone;
     release_subs_locked();
@@ -998,21 +1009,34 @@ private:
   }
 
   // 사람이 초기 위치를 잡았다(앱 위치 확정·rviz). 이 노드가 낸 /initialpose 는 구독 옵션으로 빠진다.
-  void on_initial_pose(geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr)
+  void on_initial_pose(geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr m)
   {
     std::lock_guard<std::mutex> lk(m_);
-    stop_pose_init_locked("user");   // 사람이 잡은 값을 도크 자리로 되돌리지 않는다
-    if (!yields(job_)) {
-      RCLCPP_INFO(get_logger(), "초기 위치 받음 — %s 중이라 다시 확인하지 않는다(끝날 때 정해진다)", job_name(job_));
-      return;
+    if (m->header.frame_id.empty() || m->header.frame_id == "map") {
+      user_pose_ = vd::Pose2{m->pose.pose.position.x, m->pose.pose.position.y, quat_yaw(m->pose.pose.orientation)};
+    } else {
+      user_pose_.reset();
     }
-    if (tail_ticks_ > 0) {
+    const bool was_init = pose_init_ != PoseInit::kNone;
+    stop_pose_init_locked("user");   // 사람이 잡은 값을 도크 자리로 되돌리지 않는다
+    if (job_ == Job::kBoot) {
+      // 켤 때 확인은 라이다가 늦게 떠도 20 s 까지 찾는다 — 2 s 다시 확인으로 바꾸면 도크 안인 로봇을 못 보고 끝날 수 있다
+      // (11-24 검토). 그대로 두고, 끝날 때 AMCL 을 도크 위치로 잡지만 않는다.
+      boot_user_pose_ = true;
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — 켤 때 확인 중이라 그대로 둔다(AMCL 은 사람 값)");
+    } else if (!yields(job_)) {
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — %s 중이라 다시 확인하지 않는다(끝날 때 정해진다)", job_name(job_));
+    } else if (tail_ticks_ > 0) {
       // 움직이던 일이 0.5 s 안에 끝났다 — 상태는 방금 정해졌고, 정지 명령(0)을 끊지 않는다
       RCLCPP_INFO(get_logger(), "초기 위치 받음 — 방금 일이 끝나 다시 확인하지 않는다");
+    } else {
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — 도크 상태를 라이다로 다시 본다");
+      start_job_locked(Job::kRecheck);
       return;
     }
-    RCLCPP_INFO(get_logger(), "초기 위치 받음 — 도크 상태를 라이다로 다시 본다");
-    start_job_locked(Job::kRecheck);
+    if (was_init) {
+      publish_state_locked();   // pose_init 'pending' 을 남기지 않는다
+    }
   }
 
   // ── 도크 위치 저장 ────────────────────────────────────────────────────
@@ -1152,7 +1176,7 @@ private:
         // 떠난 뒤에도(앱 수동 주행 등) 1 s 마다 도크 자리로 되돌린다(11-19 검토).
         done = true;
         pose_result_ = "set_far";
-      } else if (init_pub_->get_subscription_count() > 0) {
+      } else if (amcl_listening()) {
         send_initial_pose_locked(now);   // AMCL 이 받을 때까지 1 s 마다
       }
     }
@@ -1173,6 +1197,17 @@ private:
       }
       publish_state_locked();
     }
+  }
+
+  // AMCL 이 /initialpose 를 듣는가. 구독자 수로는 안 된다 — 이 노드도 /initialpose 를 듣는다(11-24).
+  bool amcl_listening() const
+  {
+    for (const auto & i : get_subscriptions_info_by_topic("/initialpose")) {
+      if (i.node_name() == "amcl") {
+        return true;
+      }
+    }
+    return false;
   }
 
   void send_initial_pose_locked(double now)
@@ -1296,6 +1331,9 @@ private:
   std::unique_ptr<vd::VDetector> finder_;
   int find_streak_{0};
   int find_scans_{0};
+  double find_nearest_{std::numeric_limits<double>::infinity()};
+  std::optional<vd::Pose2> user_pose_;   // 사람이 마지막으로 잡은 초기 위치(지도)
+  bool boot_user_pose_{false};           // 켤 때 확인 중 사람이 초기 위치를 잡았다 — 도크 위치로 AMCL 을 잡지 않는다
   std::optional<vd::VDetection> find_det_;
   vd::DockPose find_pose_;
   int attempt_{0};

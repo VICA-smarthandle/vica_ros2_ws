@@ -177,26 +177,37 @@ bool write_dock_spot(const std::string & path, const DockSpot & s, std::string *
 DockPlace dock_place(const DockPose & p, double bumper_x, double target_cm, double until_cm)
 {
   const double bumper_apex = p.x - bumper_x;
-  if (bumper_apex <= target_cm / 100.0 + 0.05 && std::abs(p.y) < 0.05 && std::abs(p.th) < rad(5.0)) {
+  // 방향은 도킹 성공 기준(ApproachParams::ok_th_deg 5°, '이하')과 같게 — 성공한 도킹을 다시 볼 때 '근처'로 낮추지 않게
+  if (bumper_apex <= target_cm / 100.0 + 0.05 && std::abs(p.y) <= 0.05 && std::abs(p.th) <= rad(5.0)) {
     return DockPlace::kDocked;
   }
   return bumper_apex < until_cm / 100.0 ? DockPlace::kNear : DockPlace::kAway;
 }
 
-std::optional<DockFlags> recheck_flags(std::optional<DockPlace> seen, int scans, int min_scans)
+std::optional<DockFlags> recheck_flags(
+  const RecheckSeen & seen, const DockFlags & prev, std::optional<double> user_dist_m, double target_cm,
+  double until_cm, int min_scans, double far_m)
 {
-  if (!seen) {
-    if (scans < min_scans) {
+  if (seen.stable) {
+    switch (*seen.stable) {
+      case DockPlace::kDocked: return DockFlags{true, true, false};
+      case DockPlace::kNear: return DockFlags{false, true, false};
+      case DockPlace::kAway: return DockFlags{};
+    }
+  }
+  if (seen.scans < min_scans) {
+    return std::nullopt;
+  }
+  if (seen.nearest_apex_m) {
+    if (*seen.nearest_apex_m <= target_cm / 100.0 + 0.05) {
       return std::nullopt;
     }
-    return DockFlags{};
+    if (*seen.nearest_apex_m < until_cm / 100.0) {
+      return DockFlags{false, true, false};
+    }
   }
-  switch (*seen) {
-    case DockPlace::kDocked: return DockFlags{true, true, false};
-    case DockPlace::kNear: return DockFlags{false, true, false};
-    case DockPlace::kAway: return DockFlags{};
-  }
-  return std::nullopt;
+  const bool far = user_dist_m && *user_dist_m > far_m;
+  return DockFlags{false, far ? false : (prev.near || prev.docked), false};
 }
 
 }  // namespace vica_docking
