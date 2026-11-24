@@ -375,7 +375,9 @@ class PoseBootstrapNode(Node):
         # AMCL 이 안 듣고 있으면 발행해 봐야 허공이다. 2026-08-25 실기에서 Nav2 를
         # 내린 채 확정했더니 "반영했습니다"라고 답해 관리자를 헷갈리게 했다.
         # 지도·스캔은 캐시로 살아 있어서 위의 검사(_inputs)로는 못 잡는다.
-        if self.initial_pose_pub.get_subscription_count() == 0:
+        # 구독자 '수'로는 안 된다 — 도킹 노드(vica-mission)도 /initialpose 를 늘 듣는다(2026-11-24).
+        # 그래서 구독자 중에 AMCL 노드가 있는지 본다.
+        if not self._amcl_listening():
             response.accepted = False
             response.message = '주행(Nav2)이 꺼져 있어 반영할 수 없습니다. Nav2 를 켠 뒤 다시 확정하세요.'
             self.get_logger().warning('확정 거부: /initialpose 구독자가 없다 (Nav2 꺼짐).')
@@ -435,6 +437,13 @@ class PoseBootstrapNode(Node):
         )
         self.get_logger().info(response.message)
         return response
+
+    def _amcl_listening(self) -> bool:
+        """/initialpose 구독자 중에 AMCL 노드가 있는가(Nav2 가 떠 있는가)."""
+        return any(
+            info.node_name == 'amcl'
+            for info in self.get_subscriptions_info_by_topic('/initialpose')
+        )
 
     def _initial_pose_msg(self, x: float, y: float, yaw: float) -> PoseWithCovarianceStamped:
         msg = PoseWithCovarianceStamped()
