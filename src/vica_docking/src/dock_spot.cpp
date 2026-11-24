@@ -174,4 +174,29 @@ bool write_dock_spot(const std::string & path, const DockSpot & s, std::string *
   return true;
 }
 
+DockPlace dock_place(const DockPose & p, double bumper_x, double target_cm, double until_cm)
+{
+  const double bumper_apex = p.x - bumper_x;
+  if (bumper_apex <= target_cm / 100.0 + 0.05 && std::abs(p.y) < 0.05 && std::abs(p.th) < rad(5.0)) {
+    return DockPlace::kDocked;
+  }
+  return bumper_apex < until_cm / 100.0 ? DockPlace::kNear : DockPlace::kAway;
+}
+
+std::optional<DockFlags> recheck_flags(std::optional<DockPlace> seen, int scans, int min_scans)
+{
+  if (!seen) {
+    if (scans < min_scans) {
+      return std::nullopt;
+    }
+    return DockFlags{};
+  }
+  switch (*seen) {
+    case DockPlace::kDocked: return DockFlags{true, true, false};
+    case DockPlace::kNear: return DockFlags{false, true, false};
+    case DockPlace::kAway: return DockFlags{};
+  }
+  return std::nullopt;
+}
+
 }  // namespace vica_docking

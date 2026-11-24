@@ -54,4 +54,21 @@ bool write_dock_spot(const std::string & path, const DockSpot & s, std::string *
 
 double wrap_angle(double a);
 
+// 라이다로 본 V자로 정한 로봇 자리. 켤 때 확인과 초기 위치를 받은 뒤 다시 확인(11-24)이 같이 쓴다.
+enum class DockPlace { kDocked, kNear, kAway };
+// p = pose_in_dock. 도크 안 = 범퍼→꼭짓점이 target_cm + 5 cm 이하, 좌우 5 cm·방향 5° 안.
+// 도크 근처 = 범퍼→꼭짓점이 until_cm(해제 후진 거리) 안 — 그 밖이면 제자리 회전해도 손잡이가 안 닿는다.
+DockPlace dock_place(const DockPose & p, double bumper_x, double target_cm, double until_cm);
+
+// 초기 위치를 받은 뒤 다시 본 결과로 정할 도크 상태(11-24). seen = 안정되게 본 V자의 자리, 못 봤으면 nullopt.
+// 못 봤어도 스캔이 min_scans 장 이상 왔으면 도크 밖이다. 스캔이 덜 왔으면(라이다 꺼짐 등) nullopt = 그대로 둔다.
+// 나오다 멈춤(pending)은 늘 지운다 — 도크 안이면 새로 나오기, 근처면 [도킹 시작][도크에서 나오기]로 충분하다.
+struct DockFlags
+{
+  bool docked{false};
+  bool near{false};
+  bool pending{false};
+};
+std::optional<DockFlags> recheck_flags(std::optional<DockPlace> seen, int scans, int min_scans = 10);
+
 }  // namespace vica_docking

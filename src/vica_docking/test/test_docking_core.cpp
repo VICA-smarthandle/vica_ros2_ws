@@ -545,3 +545,39 @@ TEST(Undock, ResumeReportsPhaseAndRemaining)
   EXPECT_EQ(more.phase(), vd::UndockPhase::kTurn);
 }
 
+
+// 11-24: 켤 때 확인·초기 위치를 받은 뒤 다시 확인이 같이 쓰는 '도크 안·근처·밖' 판정(범퍼 0.151 m, 도착 14 cm, 해제 85 cm)
+TEST(DockPlace, DockedNearAway)
+{
+  const double bx = 0.151;
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
+  EXPECT_EQ(vd::dock_place({bx + 0.19, 0.049, vd::rad(4.9)}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
+  // 도크 안 거리지만 좌우 6 cm·방향 6° 어긋남 — 도크 안이 아니라 근처
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.06, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, vd::rad(6.0)}, bx, 14.0, 85.0), vd::DockPlace::kNear);
+  EXPECT_EQ(vd::dock_place({bx + 0.50, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
+  // 11-24 실기: 위치 저장이 잰 범퍼→꼭짓점 93.6 cm — 도크 밖
+  EXPECT_EQ(vd::dock_place({bx + 0.936, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kAway);
+  EXPECT_EQ(vd::dock_place({bx + 0.85, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kAway);
+}
+
+TEST(DockPlace, RecheckFlags)
+{
+  const auto in = vd::recheck_flags(vd::DockPlace::kDocked, 20);
+  ASSERT_TRUE(in.has_value());
+  EXPECT_TRUE(in->docked && in->near && !in->pending);
+  const auto near = vd::recheck_flags(vd::DockPlace::kNear, 20);
+  ASSERT_TRUE(near.has_value());
+  EXPECT_TRUE(!near->docked && near->near && !near->pending);   // 나오다 멈춤은 지운다
+  const auto away = vd::recheck_flags(vd::DockPlace::kAway, 20);
+  ASSERT_TRUE(away.has_value());
+  EXPECT_TRUE(!away->docked && !away->near && !away->pending);
+  // V자를 못 봤다: 스캔이 10 장 넘게 왔으면 도크 밖, 덜 왔으면(라이다 꺼짐) 판단하지 않는다
+  const auto unseen = vd::recheck_flags(std::nullopt, 20);
+  ASSERT_TRUE(unseen.has_value());
+  EXPECT_TRUE(!unseen->docked && !unseen->near && !unseen->pending);
+  EXPECT_FALSE(vd::recheck_flags(std::nullopt, 9).has_value());
+  EXPECT_FALSE(vd::recheck_flags(std::nullopt, 0).has_value());
+  // 안정되게 봤으면 스캔 수와 무관
+  EXPECT_TRUE(vd::recheck_flags(vd::DockPlace::kDocked, 5).has_value());
+}

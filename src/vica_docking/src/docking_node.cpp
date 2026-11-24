@@ -1,9 +1,11 @@
 // vica_docking_node — 라이다 V자 인식으로 전진 도킹·해제, 도크 위치 저장, 도크에서 켜질 때 AMCL 초기 위치.
 //
-// 평소에는 아무 토픽도 받지 않는다. 일을 시킬 때만 필요한 토픽을 구독하고, 끝나면 모두 해제한다.
+// 평소에는 /initialpose 하나만 받는다(11-24: 사람이 초기 위치를 잡으면 도크 상태를 라이다로 다시 본다).
+// 일을 시킬 때만 필요한 토픽을 구독하고, 끝나면 모두 해제한다.
 //   도킹      /scan · /estop_state · /cmd_vel_req(다른 발행자 감시)
 //   해제      위 + /imu/base_link · 뒤·옆뒤 초음파 4개(/ultrasonic/dock_*)
 //   위치 저장 /scan · /amcl_pose
+//   다시 확인 /scan(최대 recheck_s 초, 움직이지 않음)
 // 주행 명령은 /cmd_vel_req 로만 낸다(Safety 를 거친다). 앱은 미션을 거쳐 start·undock·cancel 을 부른다.
 //
 // 서비스(std_srvs/Trigger, 응답 message 는 JSON 또는 사유)
@@ -112,6 +114,7 @@ public:
     }
     auto_initial_pose_ = declare_parameter<bool>("auto_initial_pose", true);
     boot_check_s_ = declare_parameter<double>("boot_check_s", 20.0);
+    recheck_s_ = declare_parameter<double>("recheck_s", 2.0);
     trace_dir_ = declare_parameter<std::string>("trace_dir", "");
 
     ap_.target_cm = declare_parameter<double>("approach.target_cm", ap_.target_cm);
@@ -157,8 +160,18 @@ public:
     mk("/vica/dock/get", &DockingNode::srv_get);
     mk("/vica/dock/delete", &DockingNode::srv_delete);
 
+    {
+      // 사람이 초기 위치를 잡으면 도크 상태를 다시 본다(11-24). 이 노드가 낸 것(도킹 뒤 AMCL 맞춤)은 뺀다.
+      auto opt = rclcpp::SubscriptionOptions();
+      opt.callback_group = main_group_;
+      opt.ignore_local_publications = true;
+      init_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+        "/initialpose", 10,
+        [this](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr m) {on_initial_pose(m);}, opt);
+    }
     RCLCPP_INFO(
-      get_logger(), "도크 위치 파일 %s (지도 %s) · 평소 구독 0개", dock_yaml_.c_str(), map_id_.c_str());
+      get_logger(), "도크 위치 파일 %s (지도 %s) · 평소 구독 1개(/initialpose)", dock_yaml_.c_str(),
+      map_id_.c_str());
     {
       std::lock_guard<std::mutex> lk(m_);
       publish_state_locked();
@@ -169,13 +182,16 @@ public:
   }
 
 private:
-  enum class Job { kNone, kBoot, kRegister, kApproach, kRetreat, kUndock };
+  // kRecheck: 사람이 초기 위치를 잡은 뒤 도크 상태를 라이다로 다시 본다(11-24). kBoot 처럼 움직이지 않고,
+  // 다른 요청이 오면 접힌다.
+  enum class Job { kNone, kBoot, kRecheck, kRegister, kApproach, kRetreat, kUndock };
 
   static const char * job_name(Job j)
   {
     switch (j) {
       case Job::kNone: return "";
       case Job::kBoot: return "boot_check";
+      case Job::kRecheck: return "recheck";
       case Job::kRegister: return "register";
       case Job::kApproach: return "approach";
       case Job::kRetreat: return "retreat";
@@ -185,6 +201,8 @@ private:
   }
 
   bool motion_job(Job j) const {return j == Job::kApproach || j == Job::kRetreat || j == Job::kUndock;}
+  // 지금 일을 접고 새 요청을 받아도 되는가(켤 때 확인·다시 확인은 보기만 한다)
+  bool yields(Job j) const {return j == Job::kNone || j == Job::kBoot || j == Job::kRecheck;}
 
   // ── 일 시작·끝 ─────────────────────────────────────────────────────────
   void start_job_locked(Job j)
@@ -193,6 +211,7 @@ private:
     job_t0_ = mono_now();
     holding_ = false;   // 앞 일의 '막혀 기다림' 표시를 넘기지 않는다
     find_streak_ = 0;
+    find_scans_ = 0;
     find_det_.reset();
     finder_ = std::make_unique<vd::VDetector>();
     auto opt = rclcpp::SubscriptionOptions();
@@ -281,7 +300,7 @@ private:
   void srv_start(std_srvs::srv::Trigger::Response & res)
   {
     std::lock_guard<std::mutex> lk(m_);
-    if (job_ != Job::kNone && job_ != Job::kBoot) {
+    if (!yields(job_)) {
       res.success = false;
       res.message = "busy";
       return;
@@ -291,7 +310,7 @@ private:
       res.message = "already_docked";
       return;
     }
-    if (job_ == Job::kBoot) {
+    if (job_ != Job::kNone) {
       job_ = Job::kNone;
     }
     stop_pose_init_locked("moved");   // 이제 움직인다 — 켜질 때 잡던 초기 위치를 더 보내지 않는다
@@ -305,12 +324,12 @@ private:
   void srv_undock(std_srvs::srv::Trigger::Response & res)
   {
     std::lock_guard<std::mutex> lk(m_);
-    if (job_ != Job::kNone && job_ != Job::kBoot) {
+    if (!yields(job_)) {
       res.success = false;
       res.message = "busy";
       return;
     }
-    if (job_ == Job::kBoot) {
+    if (job_ != Job::kNone) {
       job_ = Job::kNone;
     }
     stop_pose_init_locked("moved");   // 이제 움직인다 — 켜질 때 잡던 초기 위치를 더 보내지 않는다
@@ -370,7 +389,7 @@ private:
   {
     {
       std::lock_guard<std::mutex> lk(m_);
-      if (job_ != Job::kNone && job_ != Job::kBoot) {
+      if (!yields(job_)) {
         res.success = false;
         res.message = "busy";
         return;
@@ -446,7 +465,7 @@ private:
     std::lock_guard<std::mutex> lk(m_);
     res.accepted = false;
     res.visited_ok = false;
-    if (job_ != Job::kNone && job_ != Job::kBoot) {
+    if (!yields(job_)) {
       res.message = "busy";
       return;
     }
@@ -501,7 +520,8 @@ private:
     } else if ((job_ == Job::kRetreat || job_ == Job::kUndock) && undock_) {
       undock_->on_scan(now, m->ranges, m->angle_min, m->angle_increment, m->range_min);
       trace_locked(now);
-    } else if ((job_ == Job::kBoot || job_ == Job::kRegister) && finder_) {
+    } else if ((job_ == Job::kBoot || job_ == Job::kRecheck || job_ == Job::kRegister) && finder_) {
+      ++find_scans_;   // 다시 확인: V자를 못 봤을 때 '라이다는 왔다'(도크 밖)와 '안 왔다'(모름)를 가른다
       const auto det = finder_->detect(m->ranges, m->angle_min, m->angle_increment, m->range_min);
       if (!det) {
         return;
@@ -586,6 +606,8 @@ private:
     }
     if (job_ == Job::kBoot) {
       boot_tick_locked(now);
+    } else if (job_ == Job::kRecheck) {
+      recheck_tick_locked(now);
     } else if (job_ == Job::kRegister) {
       register_tick_locked(now);
     } else if (job_ == Job::kApproach && approach_) {
@@ -890,9 +912,8 @@ private:
     if (find_streak_ >= 5 && find_det_) {
       const auto p = find_pose_;
       const double bumper_apex = p.x - geom_.bumper_x;
-      if (bumper_apex <= ap_.target_cm / 100.0 + 0.05 && std::abs(p.y) < 0.05 &&
-        std::abs(p.th) < vd::rad(5.0))
-      {
+      const auto place = vd::dock_place(p, geom_.bumper_x, ap_.target_cm, up_.until_cm);
+      if (place == vd::DockPlace::kDocked) {
         docked_ = true;
         near_dock_ = true;
         RCLCPP_INFO(
@@ -900,7 +921,7 @@ private:
           p.y * 100.0);
         begin_pose_init_locked(PoseInit::kForce, p);
       } else {
-        near_dock_ = bumper_apex < up_.until_cm / 100.0;
+        near_dock_ = place == vd::DockPlace::kNear;
       }
       job_ = Job::kNone;
       release_subs_locked();
@@ -912,6 +933,86 @@ private:
       release_subs_locked();
       publish_state_locked();
     }
+  }
+
+  // ── 초기 위치를 받은 뒤: 도크 상태를 라이다로 다시 본다(11-24 사용자) ──────────
+  // 도크 안·근처·나오다 멈춤은 일이 끝날 때만 정한다 — 그 뒤 로봇을 옮기면 낡는다. 11-24 실기: 나오기가 후진 전에
+  // 멈춘 뒤(no_motion) 로봇을 옮겨 위치 저장이 범퍼→꼭짓점 93.6 cm 를 쟀는데도 '도크 안'이 남아, 초기 위치를
+  // 잡은 뒤에도 도킹이 already_docked 로 거절됐다. 사람이 위치를 다시 잡았으면 로봇을 옮겼을 수 있으니 다시 본다.
+  // AMCL 이 아니라 V자를 직접 본다 — 도크 근처에서 AMCL 은 틀린 적이 있다(11-19, 같은 도크 두 값이 48.8 cm 차이).
+  // AMCL 초기 위치는 잡지 않는다(사람이 방금 잡았다).
+  void recheck_tick_locked(double now)
+  {
+    std::optional<vd::DockPlace> seen;
+    double bumper_apex = 0.0;
+    if (find_streak_ >= 5 && find_det_) {
+      seen = vd::dock_place(find_pose_, geom_.bumper_x, ap_.target_cm, up_.until_cm);
+      bumper_apex = find_pose_.x - geom_.bumper_x;
+    } else if (now - job_t0_ < recheck_s_) {
+      return;   // 더 본다
+    } else if (find_det_) {
+      // 보이긴 했는데 5번 연속 같은 자리로 맞지 않았다 — 도크 안을 잘못 지우지 않게 그대로 둔다
+      RCLCPP_WARN(get_logger(), "도크 상태 다시 확인: V자가 흔들려 판단 못 함 — 그대로 둔다");
+      job_ = Job::kNone;
+      release_subs_locked();
+      publish_state_locked();
+      return;
+    }
+    const auto before = dock_label(docked_, near_dock_, undock_pending_);
+    const auto f = vd::recheck_flags(seen, find_scans_);
+    if (!f) {
+      RCLCPP_WARN(
+        get_logger(), "도크 상태 다시 확인: 스캔이 %d 장만 와서 판단 못 함 — 그대로 둔다(%s)", find_scans_,
+        before);
+    } else {
+      docked_ = f->docked;
+      near_dock_ = f->near;
+      undock_pending_ = f->pending;
+      if (!undock_pending_) {
+        pending_turn_only_ = false;
+      }
+      const auto after = dock_label(docked_, near_dock_, undock_pending_);
+      if (seen) {
+        RCLCPP_INFO(
+          get_logger(), "도크 상태 다시 확인: %s → %s(범퍼→꼭짓점 %.1f cm)", before, after,
+          bumper_apex * 100.0);
+      } else {
+        RCLCPP_INFO(
+          get_logger(), "도크 상태 다시 확인: %s → %s(V자 안 보임, 스캔 %d 장)", before, after, find_scans_);
+      }
+    }
+    job_ = Job::kNone;
+    release_subs_locked();
+    publish_state_locked();
+  }
+
+  static const char * dock_label(bool docked, bool near, bool pending)
+  {
+    if (docked) {
+      return "도크 안";
+    }
+    if (pending) {
+      return "나오다 멈춤";
+    }
+    return near ? "도크 근처" : "도크 밖";
+  }
+
+  // 사람이 초기 위치를 잡았다(앱 위치 확정·rviz). 이 노드가 낸 /initialpose 는 구독 옵션으로 빠진다.
+  void on_initial_pose(geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr)
+  {
+    std::lock_guard<std::mutex> lk(m_);
+    stop_pose_init_locked("user");   // 사람이 잡은 값을 도크 자리로 되돌리지 않는다
+    if (!yields(job_)) {
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — %s 중이라 다시 확인하지 않는다(끝날 때 정해진다)", job_name(job_));
+      return;
+    }
+    if (tail_ticks_ > 0) {
+      // 움직이던 일이 0.5 s 안에 끝났다 — 상태는 방금 정해졌고, 정지 명령(0)을 끊지 않는다
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — 방금 일이 끝나 다시 확인하지 않는다");
+      return;
+    }
+    RCLCPP_INFO(get_logger(), "초기 위치 받음 — 도크 상태를 라이다로 다시 본다");
+    start_job_locked(Job::kRecheck);
   }
 
   // ── 도크 위치 저장 ────────────────────────────────────────────────────
@@ -1167,6 +1268,7 @@ private:
   std::string map_id_;
   bool auto_initial_pose_{true};
   double boot_check_s_{20.0};
+  double recheck_s_{2.0};
   std::string trace_dir_;
   std::ofstream trace_;
 
@@ -1182,6 +1284,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> us_subs_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr amcl_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr init_sub_;   // 평소 구독
   rclcpp::TimerBase::SharedPtr job_timer_;
   rclcpp::TimerBase::SharedPtr pose_timer_;
 
@@ -1192,6 +1295,7 @@ private:
   std::unique_ptr<vd::UndockController> undock_;
   std::unique_ptr<vd::VDetector> finder_;
   int find_streak_{0};
+  int find_scans_{0};
   std::optional<vd::VDetection> find_det_;
   vd::DockPose find_pose_;
   int attempt_{0};
