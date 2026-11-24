@@ -38,6 +38,13 @@ struct UndockParams
   double turn_stop{0.25};
   double turn_resume{0.30};
   double slow_dist{0.40};
+  // V자 검출 거르기(11-24 실기: 도크가 딸려 오다 풀리는 순간 한 장이 37.6 → 183.8 cm 로 튀어 후진이 28 cm 에서 끝났다)
+  double jump_m{0.05};         // 직전에 받은 값에서 이만큼 넘게 뛰면 버린다(+ jump_rate × 지난 시간)
+  double jump_rate{0.15};      // m/s — 후진 속도 0.08 의 두 배 여유
+  double max_y{0.35};          // 축에서 좌우 이만큼 넘게 벗어난 검출은 버린다(접근 출발 한계 0.30 + 여유)
+  double max_th_deg{30.0};
+  int reanchor_scans{5};       // 버린 값이 이만큼 연속으로 서로 2 cm 안에서 같으면 그 값으로 다시 잡는다
+  int end_scans{3};            // 후진 끝 판정은 받은 값이 이만큼 연속으로 넘을 때만
   double w_turn_slow{0.12};
   double turn_deg{180.0};      // 0 이면 후진만(도킹 재시도용)
   double w_turn{0.30};
@@ -102,6 +109,8 @@ public:
   std::optional<double> last_x() const {return has_x_ ? std::optional<double>(x_) : std::nullopt;}
   // 받은 스캔 수(V자를 못 본 것이 '스캔이 안 와서'인지 '도크가 없어서'인지 가른다)
   int scans() const {return scans_;}
+  // 튀어서 버린 V자 검출 수
+  int rejected() const {return rejected_;}
 
 private:
   struct UsMin
@@ -127,6 +136,14 @@ private:
   int streak_{0};
   bool has_streak_ref_{false};
   double streak_ref_{0.0};
+  // 검출 거르기·후진 끝 판정
+  int x_seq_{0};            // 받은 V자 값 번호
+  int end_seq_{-1};
+  int end_hits_{0};
+  int rejected_{0};
+  bool has_alt_{false};     // 버린 값끼리 같은지(다시 잡기)
+  double alt_x_{0.0};
+  int alt_streak_{0};
   // 초음파: 값(inf = 비어 있음), 받은 시각
   std::array<bool, 4> us_has_{{false, false, false, false}};
   std::array<double, 4> us_r_{};

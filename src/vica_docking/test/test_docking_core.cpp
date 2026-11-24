@@ -620,3 +620,77 @@ TEST(DockPlace, RecheckFlags)
   EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 2.1, T, U), false, false, false));
   EXPECT_TRUE(is(vd::recheck_flags(unseen(), near, 2.4, T, U), false, false, false));
 }
+
+// 11-24 실기: 후진 중 V자 검출 한 장이 튀자(37.6 → 183.8 cm) 그것만 믿고 후진이 끝났다. 튄 한 장은 버리고 끝까지 물러나야 한다.
+TEST(Undock, IgnoresOneSpuriousFarDetectionWhileBacking)
+{
+  vd::UndockController c;
+  Sim sim{{0.151 + 0.14, 0.0, 0.0}};
+  sim.tau = 0.20;
+  c.start(0.0);
+  const auto segs = dock_segments(true);
+  double t = 0.0, next_scan = 0.0, next_tick = 0.05, next_gyro = 0.0;
+  double next_us[4] = {0.0, 0.1, 0.25, 0.35};
+  vd::Cmd cmd;
+  unsigned seed = 21;
+  bool injected = false;
+  double back_end_x = -1.0;
+  while (t < 130.0 && !c.finished()) {
+    if (t >= next_scan) {
+      if (!injected && sim.r.x > 0.151 + 0.35) {
+        // 범퍼→꼭짓점 35 cm 쯤에서 1.2 m 자리(축 위)로 보이는 검출 한 장
+        c.on_scan(t, synth_scan({1.2, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);
+        injected = true;
+      } else {
+        c.on_scan(t, synth_scan(sim.r, segs, seed++), kAmin, kInc, 0.15);
+      }
+      next_scan += 1.0 / 12.1;
+    }
+    if (t >= next_gyro) {
+      c.on_gyro(t, sim.w);
+      next_gyro += 0.02;
+    }
+    for (int i = 0; i < 4; ++i) {
+      if (t >= next_us[i]) {
+        c.on_ultrasonic(i, t, 0.80, 0.80);
+        next_us[i] += 0.5;
+      }
+    }
+    if (t >= next_tick) {
+      cmd = c.on_timer(t);
+      if (back_end_x < 0 && c.phase() == vd::UndockPhase::kSettleBack) {
+        back_end_x = sim.r.x;
+      }
+      next_tick += 0.05;
+    }
+    sim.step(cmd, 0.01);
+    t += 0.01;
+  }
+  ASSERT_TRUE(injected);
+  ASSERT_EQ(c.phase(), vd::UndockPhase::kDone) << c.result().why;
+  EXPECT_GE(c.rejected(), 1);
+  EXPECT_NEAR(back_end_x - 0.151, 0.85, 0.04);          // 튄 값이 아니라 실제로 85 cm 에서 후진 끝
+  EXPECT_NEAR(c.result().back_cm, 85.0 - 14.0, 3.0);
+}
+
+// 처음 받은 값이 틀렸거나 도크가 정말 옮겨져 값이 계속 다르면, 5번 연속 같은 값으로 다시 잡는다(영영 못 보는 일이 없게).
+TEST(Undock, ReanchorsWhenNewValueRepeats)
+{
+  vd::UndockController c;
+  c.start(0.0);
+  const auto segs = dock_segments(true);
+  double t = 0.0;
+  unsigned seed = 31;
+  c.on_scan(t, synth_scan({0.151 + 0.14, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);
+  ASSERT_TRUE(c.last_x().has_value());
+  EXPECT_NEAR(*c.last_x() - 0.151, 0.14, 0.02);
+  for (int k = 0; k < 4; ++k) {   // 0.5 m 자리 네 장 — 아직 버린다
+    t += 0.01;
+    c.on_scan(t, synth_scan({0.151 + 0.50, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);
+  }
+  EXPECT_NEAR(*c.last_x() - 0.151, 0.14, 0.02);
+  t += 0.01;
+  c.on_scan(t, synth_scan({0.151 + 0.50, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);   // 다섯 번째
+  EXPECT_NEAR(*c.last_x() - 0.151, 0.50, 0.02);
+  EXPECT_EQ(c.rejected(), 4);
+}

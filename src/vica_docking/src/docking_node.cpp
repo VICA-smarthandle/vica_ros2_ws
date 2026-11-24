@@ -785,10 +785,18 @@ private:
       undock_pending_ = false;
       last_result_ = "success";
       RCLCPP_INFO(
-        get_logger(), "해제 끝: 후진 %.1f cm(넘침 %.1f) 회전 %.1f°", r.back_cm, r.back_overshoot_cm,
-        r.turned_deg);
+        get_logger(), "해제 끝: 후진 %.1f cm(넘침 %.1f) 회전 %.1f° · 버린 V자 검출 %d 장", r.back_cm,
+        r.back_overshoot_cm, r.turned_deg, undock_->rejected());
       end_job_locked();
       return;
+    }
+    // 멈춘 자리를 남긴다 — 11-24 실기에서 후진이 어디서 끝났는지 로그로는 알 수 없었다
+    {
+      const auto lx = undock_->last_x();
+      RCLCPP_INFO(
+        get_logger(), "나오기 멈춘 자리: 단계 %s · 시작 범퍼→꼭짓점 %.1f cm · 마지막 %s · 버린 V자 검출 %d 장",
+        vd::phase_name(undock_->abort_phase()), (r.start_x - geom_.bumper_x) * 100.0,
+        lx ? fmt("%.1f cm", (*lx - geom_.bumper_x) * 100.0).c_str() : "못 봄", undock_->rejected());
     }
     // 움직이기 시작한 뒤 멈췄다(중지·비상정지·막힘 등) — '도크에서 나오기'를 다시 누르면 이어서 한다(11-19 사용자)
     const auto ph = undock_->abort_phase();
