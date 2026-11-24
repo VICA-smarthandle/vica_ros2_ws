@@ -963,11 +963,12 @@ private:
     if (find_det_) {
       seen.nearest_apex_m = seen.stable ? find_pose_.x - geom_.bumper_x : find_nearest_;
     }
-    // 사람이 잡은 초기 위치 → 꼭짓점 거리(지도). V자를 못 봤을 때 '근처'를 내릴지에만 쓴다.
+    // 사람이 잡은 초기 위치 → 꼭짓점 거리(지도). V자를 못 봤을 때 '근처'를 내릴지에만 쓴다. 지도에서 대충 지정하고
+    // 아직 라이다로 못 고친 도크 위치(map_pick, 미확인)는 믿지 않는다(11-24 재검토).
     std::optional<double> user_dist;
     if (user_pose_) {
       const auto spot = vd::read_dock_spot(dock_yaml_);
-      if (spot && spot->map_id == map_id_) {
+      if (spot && spot->map_id == map_id_ && !(spot->source == "map_pick" && !spot->visited_ok)) {
         user_dist = std::hypot(user_pose_->x - spot->apex_x, user_pose_->y - spot->apex_y);
       }
     }

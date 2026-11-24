@@ -200,7 +200,7 @@ std::optional<DockFlags> recheck_flags(
   }
   if (seen.nearest_apex_m) {
     if (*seen.nearest_apex_m <= target_cm / 100.0 + 0.05) {
-      return std::nullopt;
+      return DockFlags{prev.docked, true, false};
     }
     if (*seen.nearest_apex_m < until_cm / 100.0) {
       return DockFlags{false, true, false};

@@ -600,8 +600,11 @@ TEST(DockPlace, RecheckFlags)
   // 스캔이 덜 왔다(라이다 꺼짐) — 판단하지 않는다
   EXPECT_FALSE(vd::recheck_flags(unseen(9), docked, 3.0, T, U).has_value());
 
-  // 흔들려 봄(11-24 검토 ④): 도크 안 거리면 그대로, 85 cm 안이면 근처, 그 밖이면 못 본 것과 같다
-  EXPECT_FALSE(vd::recheck_flags(shaky(0.15), none, std::nullopt, T, U).has_value());
+  // 흔들려 봄(11-24 검토 ④): 도크 안 거리면 근처(도크 안이었으면 도크 안), 85 cm 안이면 근처, 그 밖이면 못 본 것과 같다
+  // 도크 안 거리에서 흔들렸는데 '도크 밖'·'나오다 멈춤(회전)'을 남기면 도크 안에서 회전한다(재검토 N1)
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.15), none, std::nullopt, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.15), pending_turn, std::nullopt, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.15), docked, std::nullopt, T, U), true, true, false));
   EXPECT_TRUE(is(vd::recheck_flags(shaky(0.60), docked, std::nullopt, T, U), false, true, false));
   EXPECT_TRUE(is(vd::recheck_flags(shaky(0.95), docked, 3.0, T, U), false, false, false));
 
@@ -610,8 +613,10 @@ TEST(DockPlace, RecheckFlags)
   EXPECT_TRUE(is(vd::recheck_flags(unseen(), pending_turn, 0.9, T, U), false, false, false));
   // 낡은 '도크 안' + 도크를 등지고 가까이 놓임 → 근처로 남김(도크 앞 회전 막음)
   EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 1.2, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, std::nullopt, T, U), false, true, false));   // 거리 모름
   EXPECT_TRUE(is(vd::recheck_flags(unseen(), near, std::nullopt, T, U), false, true, false));
-  // 사람이 잡은 초기 위치가 꼭짓점에서 1.5 m 넘게 떨어졌으면 근처도 내린다
-  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 1.6, T, U), false, false, false));
+  // 사람이 잡은 초기 위치가 꼭짓점에서 2.0 m(미션 DOCK_FAR_M) 넘게 떨어졌으면 근처도 내린다
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 1.9, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 2.1, T, U), false, false, false));
   EXPECT_TRUE(is(vd::recheck_flags(unseen(), near, 2.4, T, U), false, false, false));
 }

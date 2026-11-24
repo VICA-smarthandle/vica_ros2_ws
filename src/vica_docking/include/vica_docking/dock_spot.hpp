@@ -63,10 +63,12 @@ DockPlace dock_place(const DockPose & p, double bumper_x, double target_cm, doub
 // 초기 위치를 받은 뒤 도크 상태를 다시 정한다(11-24). nullopt = 판단하지 않고 그대로 둔다.
 //   안정되게 봄(5번 연속 같은 자리) → 그 자리대로.
 //   스캔이 min_scans 장 안 옴(라이다 꺼짐 등) → 그대로.
-//   흔들려 봄: 가장 가까운 범퍼→꼭짓점이 도크 안 거리 → 그대로(도크 안일 수 있다) / 85 cm 안 → 근처.
+//   흔들려 봄: 가장 가까운 범퍼→꼭짓점이 도크 안 거리 → 근처(도크 안이었으면 도크 안 그대로) / 85 cm 안 → 근처.
+//     도크 안 거리에서 흔들렸는데 '도크 밖'·'나오다 멈춤(회전)'을 그대로 두면 도크 안에서 회전이 나간다(11-24 재검토).
 //   못 봄(또는 85 cm 밖에서만 흔들림) → 도크 안·나오다 멈춤은 아니다. 근처는 V자만으로 내리지 않는다 — 사람이 가리거나
 //     도크를 등지고 놓였을 수 있고, 내리면 도크 앞에서 Nav2 가 제자리 회전한다(11-19 원칙). 사람이 잡은 초기 위치가
-//     꼭짓점에서 far_m 넘게 떨어졌을 때만 내린다(근처 = 꼭짓점에서 몸 중심 ≈1.0 m 안, 초기 위치 오차 0.5 m 여유).
+//     꼭짓점에서 far_m 넘게 떨어졌을 때만 내린다 — 미션의 멀어짐 판정(DOCK_FAR_M 2.0 m)과 같게. 근처는 몸 중심
+//     ≈1.0 m 안이고, 사람이 짚은 위치와 dock.yaml 이 각각 0.5 m 쯤 틀릴 수 있다(11-19 48.8 cm).
 // 나오다 멈춤(pending)은 늘 지운다 — 도크 안이면 새로 나오기, 근처면 [도킹 시작][도크에서 나오기]로 충분하다.
 struct DockFlags
 {
@@ -82,6 +84,6 @@ struct RecheckSeen
 };
 std::optional<DockFlags> recheck_flags(
   const RecheckSeen & seen, const DockFlags & prev, std::optional<double> user_dist_m, double target_cm,
-  double until_cm, int min_scans = 10, double far_m = 1.5);
+  double until_cm, int min_scans = 10, double far_m = 2.0);
 
 }  // namespace vica_docking
