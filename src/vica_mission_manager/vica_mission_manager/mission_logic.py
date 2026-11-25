@@ -554,11 +554,11 @@ MSG_WAKE_GREETING = "네?"
 MSG_ESTOP_WAKE = "지금은 비상 멈춤 상태입니다."
 # 도크에 들어가 있을 때(들어가는 중 포함) "비카야"에 하는 말 — 듣기 창은 열지 않는다(2026-11-18 사용자 지정 문구,
 # "일단 그렇게, 나중에 바꿀거야"). 음성 mission_phrases.DOCK_WAKE 가 같은 글자로 미리 합성한다.
-MSG_DOCK_WAKE = "비카가 밥 먹고 있어요. 밥 먹을때는 개도 안 건드린다는 속담이 있죠"
+MSG_DOCK_WAKE = "비카가 충전중입니다"   # 2026-11-25 사용자가 바꿈(전 "비카가 밥 먹고 있어요…")
 # 앱 '도킹 시작'이 받아들여져 도크로 가기 시작할 때 한 번(2026-11-19 사용자 지정 문구).
 MSG_DOCK_GO = "도킹 위치로 복귀합니다"
 # 도크에서 나오다 멈춘 상태(중지·비상정지)에서 부르면(2026-11-19 사용자 지정 문구). 음성 요청은 받지 않는다.
-MSG_DOCK_WAIT = "비카가 아직 밥을 덜 먹었어요. 조금만 기다려주세요"
+MSG_DOCK_WAIT = "비카가 도킹에서 나오고 있어요"   # 2026-11-25 사용자가 바꿈(전 "비카가 아직 밥을 덜 먹었어요…") — 나오는 중·나오다 멈춤
 # 앱 '도크에서 나오기'가 받아들여질 때 로봇이 말한다 — 앱 알림과 같은 글자(2026-11-25 사용자).
 MSG_UNDOCK = "도크에서 나옵니다."
 # 확인 질문 문구가 빈 목적지를 미션이 직접 물을 때(주행 중 바로 온 확정 요청). 음성
@@ -5408,7 +5408,9 @@ class MissionLogic:
             # 도킹 중에는 음성으로 서비스를 받지 않는다(2026-11-18 사용자) — 정해 준 말만 하고 듣지 않는다
             return [Say(MSG_DOCK_WAKE, priority="response"), WakeReply(listen=False)]
         if self.dock_mode:
-            return [WakeReply(listen=False)]   # 원격 주행으로 도크에서 나오는 중
+            # 도크에서 나오는 중(앱 나오기·원격 주행 전에 먼저 나오기) — 정해 준 말만 하고 듣지 않는다(2026-11-25 사용자,
+            # 전엔 말없이 무시했다)
+            return [Say(MSG_DOCK_WAIT, priority="response"), WakeReply(listen=False)]
         if self.dock_pending:
             # 나오다 멈춘 상태 — 정해 준 말만 하고 듣지 않는다(2026-11-19 사용자). 음성 안내 주행은 없다.
             return [Say(MSG_DOCK_WAIT, priority="response"), WakeReply(listen=False)]

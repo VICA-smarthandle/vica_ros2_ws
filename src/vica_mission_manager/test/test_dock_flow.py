@@ -146,9 +146,10 @@ def test_wake_while_docked_says_dock_ment_and_does_not_listen():
     acts = logic.on_wake_call(0.0)
     assert Say(MSG_DOCK_WAKE, priority="response") in acts
     assert WakeReply(listen=False) in acts
-    assert MSG_DOCK_WAKE == "비카가 밥 먹고 있어요. 밥 먹을때는 개도 안 건드린다는 속담이 있죠"
+    assert MSG_DOCK_WAKE == "비카가 충전중입니다"           # 11-25 사용자가 바꿈(전 '밥 먹고 있어요…')
+    # 나오는 중(앱 나오기·원격 주행 전에 먼저 나오기)에도 정해 준 말만 하고 듣지 않는다(11-25 사용자 — 전엔 말없이 무시)
     logic.dock_mode = MODE_UNDOCKING
-    assert logic.on_wake_call(0.0) == [WakeReply(listen=False)]
+    assert logic.on_wake_call(0.0) == [Say(MSG_DOCK_WAIT, priority="response"), WakeReply(listen=False)]
 
 
 def test_dialog_state_shows_dock_mode():
@@ -235,7 +236,7 @@ def test_undock_pending_allows_resume_and_blocks_voice():
     acts = logic.on_wake_call(0.0)
     assert Say(MSG_DOCK_WAIT, priority="response") in acts
     assert WakeReply(listen=False) in acts
-    assert MSG_DOCK_WAIT == "비카가 아직 밥을 덜 먹었어요. 조금만 기다려주세요"
+    assert MSG_DOCK_WAIT == "비카가 도킹에서 나오고 있어요"   # 11-25 사용자가 바꿈(전 '아직 밥을 덜 먹었어요…')
     assert logic.dialog_state == "idle"                      # 앱 화면은 평소 그대로(버튼만 더 보인다)
 
 
