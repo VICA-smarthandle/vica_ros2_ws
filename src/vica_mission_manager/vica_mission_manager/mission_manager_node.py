@@ -107,6 +107,7 @@ from .mission_logic import (
     MSG_APPROACH_REASK,
     MSG_DEST_RETRY,
     MSG_DOCK_GO,
+    MSG_UNDOCK,
     MissionLogic,
     NAV_TREE_GUIDED,
     NAV_TREE_WAIT,
@@ -3283,8 +3284,11 @@ class MissionManagerNode(Node):
             ok, reason, cmds = self._dock.request_undock(
                 self.logic.state == State.IDLE, self._estop_active)
             self._dock_apply(cmds)
+        if ok:
+            # 도킹 시작과 같게 받아들여질 때 한 번 알린다(2026-11-25 사용자 — 앱 알림만 뜨고 로봇은 말하지 않았다)
+            self._run_actions([Say(MSG_UNDOCK, priority="narration")])
         response.accepted = ok
-        response.message = "도크에서 나옵니다." if ok else self._DOCK_REPLY.get(reason, reason)
+        response.message = MSG_UNDOCK if ok else self._DOCK_REPLY.get(reason, reason)
         self.get_logger().info(f"앱 도크에서 나오기: {reason}")
         return response
 

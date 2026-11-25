@@ -10,7 +10,7 @@ from vica_mission_manager.dock_spot import (
     BUMPER_X, DOCK_DESTINATION_ID, read_dock_spot, staging_destination,
 )
 from vica_mission_manager.mission_logic import (
-    MSG_DOCK_GO, MSG_DOCK_WAIT, MSG_DOCK_WAKE, MissionLogic, Navigate, NavStatus, Say, SpinInPlace,
+    MSG_DOCK_GO, MSG_DOCK_WAIT, MSG_DOCK_WAKE, MSG_UNDOCK, MissionLogic, Navigate, NavStatus, Say, SpinInPlace,
     State, WakeReply,
 )
 
@@ -255,6 +255,23 @@ def test_cancel_then_success_does_not_release_held_drive():
 def test_dock_go_phrase_is_fixed():
     """11-19 사용자: 도크에 들어갈 때 '도킹 위치로 복귀합니다' 안내."""
     assert MSG_DOCK_GO == "도킹 위치로 복귀합니다"
+
+
+def test_undock_phrase_is_fixed():
+    """11-25 사용자: 앱 '도크에서 나오기'가 받아들여지면 앱 알림 글자 그대로 로봇도 말한다."""
+    assert MSG_UNDOCK == "도크에서 나옵니다."
+
+
+def test_app_undock_speaks_like_dock_start():
+    # 도킹 시작(_on_dock_start)과 같은 자리·같은 등급 — 받아들여졌을 때만 한 번, 앱 알림도 같은 글자.
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "vica_mission_manager" / "mission_manager_node.py").read_text(
+        encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "_on_dock_undock")
+    gate = next(n for n in fn.body if isinstance(n, ast.If) and ast.unparse(n.test) == "ok")
+    assert [ast.unparse(s) for s in gate.body] == ["self._run_actions([Say(MSG_UNDOCK, priority='narration')])"]
+    assert "MSG_UNDOCK if ok else" in ast.unparse(fn)
 
 
 def test_retry_rereads_dock_spot_and_spins_when_near():
