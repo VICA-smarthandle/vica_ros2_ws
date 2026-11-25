@@ -628,3 +628,139 @@ class TestNewTripForgets:
         j.on_goal(c.t, "return_home_sent", 0.0, 0.0, "home")
         j.on_goal(c.t, "return_home_succeeded")
         assert j.last_ann is None and j.calm_done is None
+
+
+# ------------------------------------------------------------------ 전방 초음파만 본 장애물 (2026-11-25 사용자)
+# 라이다·깊이 띠에 점이 없어도, 로봇이 감속·정지한 그 순간 전방 초음파가 '있음'을 냈으면 그것이 원인이다.
+# 11-25 20:11~20:24 실기: 초음파 켠 구간 판정 24건 중 23건이 점 0 — 감속·정지했는데 조용했다.
+
+def us(c, rng, n=2, max_range=1.5):
+    """지금 시각 직전에 전방 초음파 n 건(받은 시각 0.1 s 간격)."""
+    for k in range(n):
+        c.j.on_range(c.t - 0.1 * (n - 1 - k), rng, 0.02, max_range)
+
+
+class TestUltrasonicCause:
+    def test_hold_seen_only_by_ultrasonic_says_stop(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2))
+        us(c, 0.6)
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.flush()
+        hold = c.decisions("HOLD")
+        assert len(hold) == 1 and hold[0]["decision"] == "announce" and hold[0]["phrase"] == "stop"
+        assert (hold[0]["n"], hold[0]["n_us"], hold[0]["us_range"]) == (0, 2, 0.6)
+        assert c.said() == ["stop"]
+
+    def test_sudden_slowdown_seen_only_by_ultrasonic_says_slow(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.5))
+        us(c, 1.1)
+        c.run(1.0, vcc(v=0.2))
+        c.flush()
+        dec = c.decisions("DEC")
+        assert len(dec) == 1 and dec[0]["decision"] == "announce" and dec[0]["phrase"] == "slow"
+
+    def test_collision_monitor_stop_seen_only_by_ultrasonic_says_stop(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.3))
+        us(c, 0.3)
+        c.j.on_cm(c.t + 0.05, "stop")
+        c.run(1.0, vcc(v=0.3))
+        c.flush()
+        cm = c.decisions("CM")
+        assert len(cm) == 1 and cm[0]["decision"] == "announce" and cm[0]["phrase"] == "stop"
+
+    def test_reading_just_after_the_onset_counts(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2))
+        c.run(0.4, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        us(c, 0.5)                                       # 정지 시작 0.3~0.4 s 뒤
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.flush()
+        assert c.said() == ["stop"]
+
+    def test_slowdown_then_stop_by_ultrasonic_is_one_stop(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.5))
+        us(c, 0.5)
+        c.run(1.0, vcc(state="HOLD", reason="collision_imminent", v=0.0))
+        c.flush()
+        assert c.said() == ["stop"]
+
+    def test_no_echo_reading_is_not_a_cause(self):
+        # 드라이버는 에코가 없으면 max_range 를 보낸다 — '없음'이다
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2))
+        us(c, 1.5, n=4)
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.flush()
+        assert c.said() == [] and c.decisions("HOLD")[0]["decision"] == "no_cause"
+
+    def test_one_reading_is_not_enough(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2))
+        us(c, 0.6, n=1)
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.flush()
+        assert c.said() == [] and c.decisions("HOLD")[0]["decision"] == "no_cause"
+
+    def test_old_reading_is_not_a_cause(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2))
+        us(c, 0.6)
+        c.run(2.0, vcc(v=0.2))                           # 초음파가 본 것은 2 s 전에 지나갔다
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.flush()
+        assert c.said() == [] and c.decisions("HOLD")[0]["decision"] == "no_cause"
+
+    def test_lane_shift_is_not_said_by_ultrasonic_alone(self):
+        # 비켜 감은 지금대로 라이다·깊이로만 — 초음파는 감속·정지에만 쓴다
+        c = Clock(make())
+        c.run(1.0, vcc())
+        us(c, 0.8)
+        c.run(1.0, vcc(target=0.3))
+        us(c, 0.8)
+        c.flush()
+        assert c.said() == [] and c.decisions("LAT")[0]["decision"] == "no_cause"
+
+    def test_lidar_cause_comes_first(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2), points=obstacle(0.9))
+        us(c, 0.6)
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0), points=obstacle(0.9))
+        c.flush()
+        hold = c.decisions("HOLD")[0]
+        assert hold["decision"] == "announce" and hold["n"] >= oj.N_MIN and "n_us" not in hold
+
+    def test_excluded_action_stays_excluded(self):
+        c = Clock(make(dialog="idle"))                   # 안내 주행이 아니다
+        c.run(1.0, vcc(v=0.2))
+        us(c, 0.6)
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.flush()
+        assert c.said() == [] and c.decisions("HOLD")[0]["decision"] == "excluded"
+
+    def test_same_obstacle_is_said_once(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2))
+        us(c, 0.6)
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.run(0.5, vcc(v=0.1))                           # 조금 움직였다 다시 섰다 — 평상 주행은 없었다
+        us(c, 0.5)
+        c.run(1.0, vcc(state="HOLD", reason="lanes_blocked", v=0.0))
+        c.flush()
+        assert c.said() == ["stop"]
+
+    def test_clear_inputs_drops_the_readings(self):
+        c = Clock(make())
+        c.run(1.0, vcc(v=0.2))
+        us(c, 0.6)
+        c.j.clear_inputs()
+        assert len(c.j.us) == 0
+
+    @pytest.mark.parametrize("rng", [float("nan"), float("inf"), 0.0, -1.0])
+    def test_broken_reading_is_ignored(self, rng):
+        j = make()
+        j.on_range(1.0, rng, 0.02, 1.5)
+        assert len(j.us) == 0

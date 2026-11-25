@@ -57,6 +57,10 @@ def load_grid(map_yaml: str) -> tuple[Optional[MapGrid], str]:
         return None, f"{path}: {exc!r}"
 
 
+# 원인으로 보는 전방 초음파(sensor_msgs/Range) — 라이다·깊이에 안 보인 장애물의 감속·정지에 쓴다(2026-11-25).
+OBSTACLE_US_TOPICS = ("/ultrasonic/front_left", "/ultrasonic/front_right")
+
+
 def format_decision(d: dict) -> str:
     """판정 한 건을 미션 로그 한 줄로(1단계 기록 CSV 와 같은 칸)."""
     kind = KIND_KO.get(d["kind"], d["kind"])
@@ -65,8 +69,9 @@ def format_decision(d: dict) -> str:
     say = f" '{PHRASES[d['phrase']]}'" if d.get("phrase") else ""
     tail = f" ({why})" if why else ""
     where = "" if d.get("near") is None else f" 앞 {d['near']:.2f} m 옆 {d['lat']:+.2f} m"
+    us = f" · 초음파 {d['n_us']}회 {d['us_range']:.2f} m" if d.get("n_us") else ""   # 전방 초음파가 원인(2026-11-25)
     return (f"{kind} → {dec}{say}{tail} · 점 {d['n']}(라이다 {d['n_scan']}·깊이 {d['n_depth']}·벽 {d['n_wall']})"
-            f"{where} · 목적지 {d['goal_dist']} m")
+            f"{where}{us} · 목적지 {d['goal_dist']} m")
 
 
 class OdomTrail:

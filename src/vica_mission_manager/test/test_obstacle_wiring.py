@@ -1,6 +1,8 @@
 """장애물 안내 노드 배선 계약 (2026-10-09 2단계, 설계서 5절) — rclpy 없이 소스 글자로 본다(test_handle_mode 방식)."""
 from pathlib import Path
 
+from vica_mission_manager.obstacle_inputs import OBSTACLE_US_TOPICS
+
 PKG = Path(__file__).resolve().parents[1]
 NODE = (PKG / "vica_mission_manager" / "mission_manager_node.py").read_text(encoding="utf-8")
 LAUNCH = (PKG / "launch" / "mission_manager.launch.py").read_text(encoding="utf-8")
@@ -49,7 +51,7 @@ def test_pose_comes_from_amcl_and_odom_not_tf():
 def test_every_obstacle_callback_is_guarded():
     block = _setup_block()
     made = block.count("create_subscription(") + block.count("create_timer(")
-    assert made == 11                                         # 늘 받는 4 + 판정 타이머 1 + 주행 중 6
+    assert made == 12                                         # 늘 받는 4 + 전방 초음파 1(토픽 둘, 한 줄) + 판정 타이머 1 + 주행 중 6
     assert block.count("wrap(self._obs_") == made
 
 
@@ -113,6 +115,20 @@ def test_setup_keeps_only_rail_and_goal_always_on():
         assert topic not in setup, topic
     assert "TransformListener" not in setup
     assert "self._obs_timer.cancel()" in setup            # 판정 타이머도 주행 전엔 멈춰 둔다
+
+
+def test_front_ultrasonic_is_always_on_and_dropped_outside_guided_driving():
+    # 2026-11-25: 전방 초음파(채널당 약 5 Hz)는 늘 받는다 — 출발 순간(_obs_start)에 만드는 구독 6개를 늘리지 않는다.
+    # 안내 주행이 아닐 때의 값은 콜백이 버린다(판정 입력은 안내 주행 중에만).
+    setup = _part("    def _setup_obstacle_narration", "    def _obstacle_inputs_follow")
+    assert "for us_topic in OBSTACLE_US_TOPICS:" in setup
+    assert "node.create_subscription(Range, us_topic, wrap(self._obs_range), us_qos, callback_group=group)" in setup
+    assert "ReliabilityPolicy.BEST_EFFORT" in setup
+    start = _part("    def _obs_start", "    def _obs_stop")
+    assert "Range" not in start and "ultrasonic" not in start
+    cb = _part("    def _obs_range", "    def _obs_scan")
+    assert "if self._obs_on:" in cb and "self._obstacle.on_range(self._now(), msg.range, msg.min_range, msg.max_range)" in cb
+    assert OBSTACLE_US_TOPICS == ("/ultrasonic/front_left", "/ultrasonic/front_right")
 
 
 def test_start_clears_old_inputs_before_listening():

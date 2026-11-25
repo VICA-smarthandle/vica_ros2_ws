@@ -12,6 +12,9 @@
 감속이 STOP_UPGRADE 안에 정지로 이어지면 정지 한 마디만 한다(10-10 감속→정지 7번 중 6번이 0.63초 안).
 10-11 수리(10-10 21:16 실기 뒤 사용자 결정): 같은 시각의 정지도 센다(VCC 가 서면 급감속·정지가 한 줄에서 난다),
 서 있는 로봇의 경로 우회는 말하지 않는다, 지난번 말한 자리에서 NEW_OBSTACLE_M 넘게 떨어진 장애물은 새 장애물이다.
+11-25(사용자): 라이다·깊이에 점이 없어도 감속·정지(급감속·장애물 정지·충돌감시)의 그 순간 전방 초음파가 '있음'을
+US_N_MIN 번 넘게 냈으면 원인으로 친다(11-25 20:11~20:24 초음파 켠 구간 24건 중 23건이 점 0 — 서고도 조용했다).
+초음파는 폭이 넓고 자리를 몰라 지도의 벽을 가리지 못한다 — 비켜 감(차선 옮김·경로 우회)에는 쓰지 않는다.
 
 음성 저장소 scripts/obstacle_judge.py(1단계 점검 도구)를 2026-10-09 그대로 옮겼다 — 이제 이 파일이 정본이다.
 미션 노드가 실시간으로 쓰고, 녹화본 재현은 1단계 도구(avoid_cue.py --bag)로 한다.
@@ -60,6 +63,9 @@ NEW_OBSTACLE_M = 1.0    # 지난번 말한 장애물(가장 가까운 점)에서
 NEW_OBSTACLE_GAP = 3.0  # 새 장애물도 직전 멘트 뒤 이만큼은 둔다(멘트 약 2초 — 붙어 나오지 않게)
 HISTORY_SEC = 12.0      # VCC·자세 기록을 이만큼 둔다
 FRAME_KEEP = 3.0        # 점 한 장을 이만큼 둔다
+US_KINDS = ("DEC", "HOLD", "CM")   # 전방 초음파만 본 장애물을 말하는 행동 — 감속·정지(2026-11-25)
+US_BEFORE = 1.0         # 행동 시작 이만큼 전의 초음파 값부터 원인으로 본다(costmap 반영·감속 판정 지연)
+US_N_MIN = 2            # 그 사이 '있음'이 이만큼은 있어야 한다(헛에코 한 번은 뺀다, 채널당 약 5 Hz)
 
 # 충돌감시(CM)는 감속·정지 둘 다라 _phrase 가 정한다(여기 값은 감속).
 KIND_PHRASE = {"LAT": "avoid", "DET": "avoid", "DEC": "slow", "HOLD": "stop", "CM": "slow"}
@@ -222,6 +228,7 @@ class ObstacleJudge:
 
     결정 하나 = dict(t, kind, decision, phrase, why, n, n_scan, n_depth, n_wall, near, lat, mode,
     goal_dist, detail, decided_at). decision: announce | merged | excluded | no_cause | no_map.
+    전방 초음파가 원인이면 n_us(그 사이 '있음' 수)·us_range(가장 가까운 값 m)가 더 붙는다.
     """
 
     def __init__(self, grid: Optional[MapGrid] = None):
@@ -231,6 +238,7 @@ class ObstacleJudge:
         self.rails: deque = deque(maxlen=8)
         self.poses: deque = deque()
         self.frames = {"scan": deque(), "depth": deque()}
+        self.us: deque = deque()                   # 전방 초음파 '있음' (받은 시각, 거리 m)
         self.vcc: deque = deque()
         self.pending: list = []
         self.dec_armed = True
@@ -251,6 +259,7 @@ class ObstacleJudge:
         self.poses.clear()
         self.frames["scan"].clear()
         self.frames["depth"].clear()
+        self.us.clear()
         self.vcc.clear()
         self.pending = []
         self.dec_armed = True
@@ -289,6 +298,15 @@ class ObstacleJudge:
         q.append((t, np.asarray(x, dtype=float), np.asarray(y, dtype=float)))
         while q and q[0][0] < t - FRAME_KEEP:
             q.popleft()
+
+    def on_range(self, t: float, rng: float, min_range: float, max_range: float) -> None:
+        """전방 초음파 한 건(sensor_msgs/Range). '있음'(min_range ≤ 값 < max_range)만 둔다 —
+        드라이버는 에코가 없으면 max_range 를 보낸다."""
+        if not (math.isfinite(rng) and rng > 0.0 and min_range <= rng < max_range - 1e-3):
+            return
+        self.us.append((t, float(rng)))
+        while self.us and self.us[0][0] < t - FRAME_KEEP:
+            self.us.popleft()
 
     def on_vcc(self, t: float, st: dict) -> None:
         prev = self.vcc[-1] if self.vcc else None
@@ -363,6 +381,11 @@ class ObstacleJudge:
                 found = item["found"] = f
                 break
         window_over = item["k"] > int(round(WINDOW / STEP))
+        if found is None and window_over and eligible and item["kind"] in US_KINDS:
+            # 라이다·깊이에 안 보인 장애물 — 그 순간 전방 초음파가 봤으면 그것이 원인이다(2026-11-25)
+            seen = self._us_front(t0)
+            if seen is not None:
+                found = item["found"] = {**(item["best"] or {}), **seen}
         if found is not None:
             merged = self._same_obstacle(t0, found)
             phrase = self._phrase(item)
@@ -532,6 +555,21 @@ class ObstacleJudge:
         if best is None or t - best[0] > RAIL_FRESH:
             return None
         return best[1]
+
+    def _us_front(self, t0: float) -> Optional[dict]:
+        """행동 시작 US_BEFORE 전 ~ WINDOW 뒤에 전방 초음파 '있음'이 US_N_MIN 번 넘게 있었으면 그 원인. 없으면 None.
+
+        자리는 로봇 정면 (차체 앞단 + 가장 가까운 값)으로 어림한다 — '같은 장애물' 판단에만 쓴다."""
+        hits = [r for t, r in self.us if t0 - US_BEFORE - 1e-9 <= t <= t0 + WINDOW + 1e-9]
+        if len(hits) < US_N_MIN:
+            return None
+        near = min(hits)
+        res = {"n_us": len(hits), "us_range": round(near, 2)}
+        P = self._pose_at(t0)
+        if P is not None:
+            d = FRONT + near
+            res["near_xy"] = (P[1] + d * math.cos(P[3]), P[2] + d * math.sin(P[3]))
+        return res
 
     def _front(self, te: float, D: float) -> Optional[dict]:
         P = self._pose_at(te)

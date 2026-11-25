@@ -43,7 +43,7 @@ from rclpy.executors import (ExternalShutdownException, MultiThreadedExecutor, S
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rcl_interfaces.msg import Log
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, Range
 from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
@@ -150,6 +150,7 @@ from .question_record import QuestionRecord, QuestionTracker, answer_for
 from .obstacle_inputs import (
     BASE_FRAME,
     LASER_DEFAULT,
+    OBSTACLE_US_TOPICS,
     Guard,
     OdomTrail,
     depth_frame_ok,
@@ -1874,6 +1875,11 @@ class MissionManagerNode(Node):
             node.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", wrap(self._obs_amcl_msg), kept,
                                      callback_group=group)
             node.create_subscription(TFMessage, "/tf_static", wrap(self._obs_static), static, callback_group=group)
+            # 전방 초음파(2026-11-25 사용자) — 라이다·깊이에 안 보인 장애물의 감속·정지 원인으로 쓴다. 작은 메시지(채널당
+            # 약 5 Hz)라 늘 받고 안내 주행이 아니면 콜백이 버린다 — 출발 순간(_obs_start)에 만들 구독을 늘리지 않는다.
+            us_qos = QoSProfile(depth=5, history=HistoryPolicy.KEEP_LAST, reliability=ReliabilityPolicy.BEST_EFFORT)
+            for us_topic in OBSTACLE_US_TOPICS:
+                node.create_subscription(Range, us_topic, wrap(self._obs_range), us_qos, callback_group=group)
             # 판정 타이머와 나머지 입력은 _obs_start 가 연다.
             self._obs_timer = node.create_timer(0.1, wrap(self._obs_tick), callback_group=group)
             self._obs_timer.cancel()
@@ -2000,6 +2006,10 @@ class MissionManagerNode(Node):
                 return LASER_DEFAULT
             self._laser_offset = (tr.transform.translation.x, tr.transform.translation.y)
         return self._laser_offset
+
+    def _obs_range(self, msg: Range) -> None:
+        if self._obs_on:                 # 늘 받는 구독 — 판정 입력은 안내 주행 중에만 쌓는다
+            self._obstacle.on_range(self._now(), msg.range, msg.min_range, msg.max_range)
 
     def _obs_scan(self, msg: LaserScan) -> None:
         t = self._now()

@@ -184,3 +184,10 @@ class TestOdomTrail:
         assert x == pytest.approx(0.0)                        # 0.0·4.0 은 버려졌다 → 가장 오래된 것 = 10.0
         tr.clear()
         assert tr.pose_since((0.0, 0.0, 0.0, 0.0)) is None
+
+
+def test_format_decision_shows_the_ultrasonic_cause():
+    d = _decision(kind="HOLD", phrase="stop", n=0, n_scan=0, n_depth=0, near=None, lat=None, mode="straight",
+                  n_us=3, us_range=0.42, goal_dist=2.1)
+    assert format_decision(d) == (
+        "장애물 정지 → 말함 '앞에 장애물이 있어 정지합니다.' · 점 0(라이다 0·깊이 0·벽 0) · 초음파 3회 0.42 m · 목적지 2.1 m")
