@@ -2661,18 +2661,35 @@ class TestHandleSideCall:
         assert says[0].expects_reply is True
 
     def test_boundary_just_inside_skips_spin(self):
-        """|yaw| = 136° (경계 135° 바로 안쪽) — 핸들 쪽으로 보고 돌지 않는다."""
+        """|yaw| = 126° (경계 125° 바로 안쪽) — 핸들 쪽으로 보고 돌지 않는다(11-25 XVF3800, 전 135°)."""
         logic = MissionLogic(wake_doa_sign=1.0)
-        actions = logic.on_wake_doa(136.0, True, 1.0)
+        actions = logic.on_wake_doa(126.0, True, 1.0)
         assert not any(isinstance(a, SpinInPlace) for a in actions)
         assert logic.state == State.AWAITING_USER
 
     def test_boundary_just_outside_spins(self):
-        """|yaw| = 134° (경계 135° 바로 밖) — 평소처럼 그쪽으로 돈다."""
+        """|yaw| = 124° (경계 125° 바로 밖) — 평소처럼 그쪽으로 돈다."""
         logic = MissionLogic(wake_doa_sign=1.0)
-        actions = logic.on_wake_doa(134.0, True, 1.0)
+        actions = logic.on_wake_doa(124.0, True, 1.0)
         spins = [a for a in actions if isinstance(a, SpinInPlace)]
         assert len(spins) == 1
+        assert logic.state == State.SEEKING
+
+    @pytest.mark.parametrize("doa", [154.0, 206.0])
+    def test_xvf3800_handle_call_skips_spin(self, doa):
+        """XVF3800 장착 실측(11-25): 손잡이 쪽 호출이 로봇 기준 ≈154°(부호에 따라 206°)로 온다 —
+        정면·손잡이 빔 실측이 180° 가 아니라 206° 떨어져 있어서다. 125° 문턱이면 손잡이 쪽이다."""
+        logic = MissionLogic(wake_doa_sign=1.0)
+        actions = logic.on_wake_doa(doa, True, 1.0)
+        assert not any(isinstance(a, SpinInPlace) for a in actions)
+        assert logic.state == State.AWAITING_USER
+
+    @pytest.mark.parametrize("doa", [90.0, 270.0])
+    def test_side_call_still_spins(self, doa):
+        """옆(±90°) 호출은 125° 문턱 아래라 그대로 그쪽으로 돈다."""
+        logic = MissionLogic(wake_doa_sign=1.0)
+        actions = logic.on_wake_doa(doa, True, 1.0)
+        assert len([a for a in actions if isinstance(a, SpinInPlace)]) == 1
         assert logic.state == State.SEEKING
 
     def test_front_blind_spot_unaffected(self):
@@ -2786,11 +2803,19 @@ class TestHandleSideCall:
         logic = MissionLogic()
         assert logic.handle_side_min_yaw_rad == HANDLE_SIDE_MIN_YAW_RAD
 
+    def test_launch_default_matches_module_constant(self):
+        """launch 기본값과 코드 상수가 어긋나면 노드가 다른 값으로 뜬다(11-25 함께 125° 로)."""
+        from pathlib import Path
+        launch = (Path(__file__).resolve().parents[1] / "launch"
+                  / "mission_manager.launch.py").read_text(encoding="utf-8")
+        deg = math.degrees(HANDLE_SIDE_MIN_YAW_RAD)
+        assert f'DeclareLaunchArgument("handle_side_min_yaw_deg", default_value="{deg:.1f}")' in launch
+
     def test_custom_threshold_is_configurable(self):
         """실기에서 부채꼴 폭을 조정할 수 있어야 한다."""
         logic = MissionLogic(wake_doa_sign=1.0,
                              handle_side_min_yaw_rad=math.radians(150.0))
-        # 140° 는 기본 임계(135°)면 핸들 쪽이지만, 150°로 좁히면 아니다.
+        # 140° 는 기본 임계(125°)면 핸들 쪽이지만, 150°로 좁히면 아니다.
         actions = logic.on_wake_doa(140.0, True, 1.0)
         spins = [a for a in actions if isinstance(a, SpinInPlace)]
         assert len(spins) == 1
