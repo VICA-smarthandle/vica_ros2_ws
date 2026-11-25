@@ -600,7 +600,9 @@ MSG_WAIT_LOCATE = "비카가 여기 있어요"
 # 대기 중 본인 확인(2026-11-11 설계 speaker-follow, 사용자 확정 문구) — speaker_gate 가 켜졌을 때만.
 MSG_WAIT_IN_USE = "지금은 대기중입니다. 사용자님을 기다리고 있어요"   # 대기 중 첫 호출(MSG_WAIT_LOCATE 자리)
 MSG_SPK_REASK = "확인을 위해 한 번 더 말씀해 주세요"
-MSG_SPK_IDENTITY = "아까 {dest}에 가자고 하신 사용자님이신가요?"
+# 본인 질문 — 2026-11-25 사용자 문구("…에 가자고 하신 사용자님이신가요?"에서 바꿈). {josa} 는 josa_euro(로/으로).
+# 음성 mission_phrases.SPK_IDENTITY 와 같은 글자여야 한다 — 음성은 이 글자로 본인 질문이 열린 줄 안다.
+MSG_SPK_IDENTITY = "아까 {dest}{josa} 가자고 하신 사용자님이 맞으신가요?"
 MSG_SPK_REJECT = "죄송합니다. 다른 분을 안내 중이라 지금은 이용하실 수 없어요."
 # M6 — 대기 장소로 가다 실패(Nav2 실패 신호). 말한 뒤 목적지로 돌아간다.
 MSG_WAIT_SPOT_BLOCKED = "대기 자리가 막혀 입구 앞에서 기다리겠습니다."
@@ -2434,7 +2436,8 @@ class MissionLogic:
             return [self._ask(MSG_SPK_REASK, "open")], None
         if out.action == "identity":
             dest = self._arrived_destination
-            return [self._ask(MSG_SPK_IDENTITY.format(dest=dest.name if dest is not None else "목적지"), "yesno")], None
+            name = dest.name if dest is not None else "목적지"
+            return [self._ask(MSG_SPK_IDENTITY.format(dest=name, josa=josa_euro(name)), "yesno")], None
         if out.action == "reject":
             return [Say(MSG_SPK_REJECT, priority="response")], None
         if out.action == "drop":

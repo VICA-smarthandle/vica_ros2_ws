@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from vica_mission_manager.mission_logic import (
-    Haptic, IntentData, MSG_FINISH, MSG_HANDLE_HINT, MSG_WAIT_LOCATE, MSG_WAIT_NEED_ASK, NavStatus, Say, State,
+    Haptic, IntentData, MSG_FINISH, MSG_HANDLE_HINT, MSG_SPK_IDENTITY, MSG_WAIT_LOCATE, MSG_WAIT_NEED_ASK, NavStatus,
+    Say, State, josa_euro,
 )
 from test_wait_spot import BOUNDS, _dest, arrive, released
 
 IN_USE = "지금은 대기중입니다. 사용자님을 기다리고 있어요"
 REASK = "확인을 위해 한 번 더 말씀해 주세요"
-IDENTITY = "아까 화장실 입구에 가자고 하신 사용자님이신가요?"
+IDENTITY = "아까 화장실 입구로 가자고 하신 사용자님이 맞으신가요?"
 REJECT = "죄송합니다. 다른 분을 안내 중이라 지금은 이용하실 수 없어요."
 
 
@@ -99,6 +100,14 @@ def test_identity_question_uses_destination_name():
     grip(logic, 19.5)
     voice(logic, it("cancel", "fail"), 20.0)
     assert said(voice(logic, it("cancel", "fail", joined=0.3), 24.0)) == [IDENTITY]
+
+
+def test_identity_question_particle_follows_the_name():
+    # 2026-11-25 사용자 문구 — 받침 있는 이름은 "으로", 없거나 ㄹ 받침이면 "로".
+    for name, want in (("사회복지창구", "아까 사회복지창구로 가자고 하신 사용자님이 맞으신가요?"),
+                       ("식당", "아까 식당으로 가자고 하신 사용자님이 맞으신가요?"),
+                       ("남자화장실", "아까 남자화장실로 가자고 하신 사용자님이 맞으신가요?")):
+        assert MSG_SPK_IDENTITY.format(dest=name, josa=josa_euro(name)) == want
 
 
 def test_identity_affirm_departs_with_note():
