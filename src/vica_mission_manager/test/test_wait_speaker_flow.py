@@ -158,3 +158,56 @@ def test_voice_mode_off_closes_open_stage():
     voice(logic, it("cancel", ""), 20.0)                    # 본인 질문 중
     logic.set_speaker_mode("off")
     assert logic._spk_gate.stored is None
+
+
+# --- 고르기 질문으로 이어지는 이동 요청("나 배아파")도 확인한다(2026-11-25 사용자) -------------------------------------
+
+CHOICE = "여자화장실과 남자화장실 중 어디로 갈까요?"
+
+
+def choice(verdict="", joined=-1.0):
+    return IntentData(intent="clarify", matched_destination_id="", need_confirm=False, safety_flag="normal",
+                      speaker_verdict=verdict, speaker_joined=joined,
+                      ask_text=CHOICE, ask_kind="choice", ask_option_ids=("d1", "d2"))
+
+
+def asked(actions):
+    return [(a.text, a.kind) for a in actions if isinstance(a, Say) and a.expects_reply]
+
+
+def test_choice_request_pass_asks_the_choice_and_its_answer_is_not_judged_again():
+    logic = waiting()
+    assert asked(voice(logic, choice("pass"), 20.0)) == [(CHOICE, "choice")]
+    acts = voice(logic, it("navigate", "fail", need_confirm=True), 26.0)     # "남자화장실" — 짧아서 점수가 낮다
+    assert logic.state == State.CONFIRMING and REASK not in said(acts)
+
+
+def test_choice_request_fail_reasks_before_the_choice():
+    logic = waiting()
+    assert said(voice(logic, choice("fail"), 20.0)) == [REASK]             # 고르기 질문은 아직 말하지 않는다
+    assert asked(voice(logic, choice("fail", joined=0.61), 24.0)) == [(CHOICE, "choice")]
+    voice(logic, it("navigate", "fail", need_confirm=True), 30.0)
+    assert logic.state == State.CONFIRMING
+
+
+def test_choice_request_fail_twice_identity_then_yes_asks_the_stored_choice():
+    logic = waiting()
+    voice(logic, choice("fail"), 20.0)
+    assert said(voice(logic, choice("fail", joined=0.3), 24.0)) == [IDENTITY]
+    acts = voice(logic, it("affirm"), 28.0)
+    assert asked(acts) == [(CHOICE, "choice")] and "[본인질문] 출발" in logic.voice_note
+    voice(logic, it("navigate", "fail", need_confirm=True), 34.0)
+    assert logic.state == State.CONFIRMING
+
+
+def test_choice_request_identity_no_rejects():
+    logic = waiting()
+    assert said(voice(logic, choice(""), 20.0)) == [IDENTITY]              # 판정 없음 → 바로 본인 질문
+    assert said(voice(logic, it("deny"), 23.0)) == [REJECT]
+    assert said(voice(logic, it("navigate", "fail", need_confirm=True), 26.0)) == [REASK]
+    assert logic.state == State.WAITING
+
+
+def test_choice_request_with_gate_off_is_unchanged():
+    logic = waiting(gate=False)
+    assert asked(voice(logic, choice("fail"), 20.0)) == [(CHOICE, "choice")]

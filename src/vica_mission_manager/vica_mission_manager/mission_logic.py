@@ -29,7 +29,7 @@ from .approach_speed import ApproachSpeedLadder, NO_SPEED_LIMIT
 from .grip_meter import GripMeter
 from .reask_ladder import (HELP as REASK_HELP, LOUDER as REASK_LOUDER, RETRY as REASK_RETRY, SAME as REASK_SAME,
                            ReaskLadder)
-from .speaker_gate import GRIP_RECENT_SEC, WaitSpeakerGate
+from .speaker_gate import GRIP_RECENT_SEC, WaitSpeakerGate, is_choice_ask
 
 # 하드 긴급어: 즉시 goal 취소 + estopped 진입 (LLM 우회 경로).
 # "천천히/느리게/잠깐" 등 감속·유보 계열은 v2 (TODOS.md #6) — 여기서는 무시한다.
@@ -2184,7 +2184,7 @@ class MissionLogic:
         # (확인 질문의 대답도 판정하지 않는다). 판정에 넣으면 되묻기·본인 질문 단계에 저장돼 뒤의 말이 '같은 명령 두 번'(D6)으로
         # 확인 질문 없이 출발한다.
         if self.speaker_gate and revived is None and self.state in (State.WAITING, State.WAITING_RELEASE):
-            gated, intent = self._speaker_gate_step(intent, now)
+            gated, intent = self._speaker_gate_step(intent, now, lookup)
             if gated is not None:
                 return gated
         reacted = self._react_by_table(intent, now, lookup, bounds, nav_ready)
@@ -2414,9 +2414,13 @@ class MissionLogic:
         if not self.speaker_gate:
             self._spk_gate.reset()
 
-    def _speaker_gate_step(self, intent: IntentData, now: float):
+    def _speaker_gate_step(self, intent: IntentData, now: float,
+                           lookup: Callable[[str], Optional[Destination]]):
         """대기 중 본인 확인(설계 4.5·B1~B5). (동작 목록, None) 이면 그대로 내보내고,
-        (None, 의도) 면 그 의도로 평소 흐름을 탄다."""
+        (None, 의도) 면 그 의도로 평소 흐름을 탄다.
+
+        고르기 질문으로 이어지는 이동 요청("나 배아파")도 확인한다(2026-11-25 사용자). 통과한 말에 그 질문이 실려 있으면
+        평소 길(_say_handed_question)이 묻고, 되묻기·본인 질문을 거쳐 보관해 둔 것이 통과했으면 여기서 미션이 묻는다."""
         followup_open = any(t is not None and now - t <= WAIT_FINISH_REPEAT_SEC
                             for t in (self._wait_need_asked_at, self._wait_finish_asked_at))
         out = self._spk_gate.decide(intent, grip_recent=self._grip.touched_within(now, GRIP_RECENT_SEC),
@@ -2436,6 +2440,10 @@ class MissionLogic:
         if out.action == "drop":
             return [], None
         chosen = out.intent
+        if chosen is not intent and is_choice_ask(chosen):
+            # 보관해 둔 고르기 질문 — 이번 말("네"·다른 말)에는 그 질문이 실려 있지 않다.
+            options = tuple((d.id, d.name) for d in map(lookup, chosen.ask_option_ids) if d is not None)
+            return [self._ask(chosen.ask_text, "choice", options)], None
         if out.skip_confirm and chosen.intent in ("cancel", "finish"):
             # 같은 명령을 두 번 들었다 — "안내가 필요 없으신가요?"·"어디로 모실까요?"를 거치지 않는다(D6).
             self._reset_arrival_dialog()
