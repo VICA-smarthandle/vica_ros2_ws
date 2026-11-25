@@ -878,6 +878,8 @@ GRIP_ENTER_WINDOW_SEC = 2.0
 GRIP_RATIO = 0.8
 # 잡기 대기 상한. 넘으면 비활성으로 온보딩한다(D2). 청취 창 15초와 맞췄다.
 GRIP_WAIT_TIMEOUT_SEC = 15.0
+# 출발 직전 잡기 대기(_depart_grip_due) 중에 와도 그 출발을 접지 않는 말. 그 밖(아니요·취소·기다려·다 됐어 등)은 접는다.
+_DEPART_GRIP_KEEP_KINDS = ("question", "clarify", "repeat", "affirm", "navigate")
 # 대기 중 긴 진동(1.2 s) 반복 간격 — 1.2 켜짐 + 0.8 쉼으로 "계속 떨리는" 느낌.
 GRIP_HINT_PULSE_SEC = 2.0
 # 이만큼 계속 놓으면 선다. 0.408 m/s 에서 약 0.2 m. **고쳐 잡기 공백 bag 실측으로
@@ -1810,6 +1812,11 @@ class MissionLogic:
         self._handle_engaged: bool = False
         # 잡기 대기(IDLE 의 하위 단계). 시작 시각이 None 이 아니면 대기 중이다.
         self._grip_wait_since: Optional[float] = None
+        # 대기에서 돌아온 사용자의 출발 직전 잡기 대기(2026-11-25 사용자, _depart_grip_due). 기다리는 동안만
+        # (의도, 목적지, 지도 경계, 시작 시각, 시작 때 상태)를 쥔다. 상태는 그대로(CONFIRMING·WAITING)이고 대화 단계만 grip_wait 다.
+        self._depart_grip: Optional[tuple] = None
+        self._depart_grip_pulse_at: Optional[float] = None
+        self._depart_grip_passed = False     # 잡기 대기를 지나 on_intent 의 출발 블록을 다시 타는 중
         self._grip_pulse_at: Optional[float] = None
         # 지금의 PAUSED 가 손 놓침 때문인가. "잠깐"으로 선 PAUSED 는 쥐고 있어도
         # 자동 출발하지 않는다 — 자동 재출발은 이 값이 True 일 때만이다(설계 4.3 (다)).
@@ -2188,6 +2195,14 @@ class MissionLogic:
         # 되살린 의도(원칙 13)는 화자 판정을 건너뛴다 — 그 질문은 처음 열릴 때 이미 판정을 거쳤고, 되살린 결과는 다시 묻기뿐이다
         # (확인 질문의 대답도 판정하지 않는다). 판정에 넣으면 되묻기·본인 질문 단계에 저장돼 뒤의 말이 '같은 명령 두 번'(D6)으로
         # 확인 질문 없이 출발한다.
+        if self._depart_grip is not None:
+            # 출발 직전 손잡이 잡기를 기다리는 중(2026-11-25). 못 알아들은 말은 흘려보낸다 — 끝난 확인 질문을 다시 말하지
+            # 않는다. 다른 일을 시키면(아니요·취소·기다려 등) 그 출발은 접고 평소 길로 간다. 질문·"그래"·목적지 말은 그대로 간다.
+            if intent.intent == "unknown":
+                self.voice_note = "출발 전 잡기 대기 — 못 알아들은 말 흘려보냄"
+                return []
+            if intent.intent not in _DEPART_GRIP_KEEP_KINDS:
+                self._depart_grip = None
         if self.speaker_gate and revived is None and self.state in (State.WAITING, State.WAITING_RELEASE):
             gated, intent = self._speaker_gate_step(intent, now, lookup)
             if gated is not None:
@@ -3352,6 +3367,9 @@ class MissionLogic:
             return ([Say(msg, priority="response")] if msg else []) + folded
 
         assert dest is not None  # check_gate 가 보장
+        if self._depart_grip_due(now):
+            return self._start_depart_grip(intent, dest, bounds, now)
+        self._depart_grip = None   # 잡기 대기를 지났거나, 기다리는 중에 다시 확정했다 — 지금 출발한다
         if self.state in _WAIT_STATES or self._wait_hold is not None:
             # 대기 중에 목적지가 정해졌다 — 대기는 여기서 끝난다(시간·10초 알림 정리).
             self._reset_arrival_dialog()
@@ -4793,6 +4811,8 @@ class MissionLogic:
             return self.dock_mode
         if self.state == State.IDLE and self._grip_wait_since is not None:
             return DIALOG_GRIP_WAIT
+        if self._depart_grip is not None:
+            return DIALOG_GRIP_WAIT   # 출발 직전 잡기 대기 — 음성 쪽 위치 비프·손잡이 빔이 접근 흐름과 같이 돈다
         if self.state == State.PAUSED and self._handle_pause:
             return DIALOG_PAUSED_HANDLE
         return self.state.value
@@ -4816,6 +4836,61 @@ class MissionLogic:
         if self._handle_engaged and self.user_attached_guard_active(now):
             return True
         return self._holding(now, GRIP_DEPART_WINDOW_SEC)
+
+    @property
+    def depart_grip_pending(self) -> bool:
+        """출발 직전 손잡이 잡기를 기다리는 중인가(노드가 그동안 Nav2 준비를 물어 on_tick 에 넘긴다)."""
+        return self._depart_grip is not None
+
+    def _depart_grip_due(self, now: float) -> bool:
+        """대기(WAITING)에서 돌아온 사용자의 출발 직전 — 손잡이를 잡아 달라고 하고 기다릴 차례인가(2026-11-25 사용자).
+
+        접근 흐름은 돌아선 직후 잡기를 청한다(_start_grip_wait). 대기에서 돌아온 사용자는 그 절차가 없어 확인 질문에
+        "그래" 하면 로봇이 바로 떠났다 — 대기 중 위치 진동도 첫 "비카야"에만 울린다. 목적지가 확정된 뒤에 청하므로
+        대화를 막지 않고(11-14 실기: 명령 전에 손잡이를 요구하니 8건 중 5건이 막혔다), 본인 확인에서 걸러진 사람에게는
+        나가지 않는다. 손 놓기 기다림(WAITING_RELEASE)은 사용자가 아직 손잡이 곁이라 청하지 않는다. 센서가 없거나
+        끊겼으면 기다릴 수단이 없어 지금처럼 바로 출발하고, 이미 쥐고 있어도 바로 출발한다.
+        """
+        if self._depart_grip is not None or self._depart_grip_passed:
+            return False
+        if State.WAITING not in (self.state, self._wait_hold):
+            return False
+        return self._grip.fresh(now) and not self._holding(now, self.grip_enter_window_sec)
+
+    def _start_depart_grip(self, intent: IntentData, dest: Destination, bounds: Optional[MapBounds],
+                           now: float) -> list:
+        """출발을 미루고 잡기를 청한다 — 접근 흐름과 같은 멘트·진동. 출발은 _depart_grip_tick 이 한다."""
+        self._depart_grip = (intent, dest, bounds, now, self.state)
+        self._depart_grip_pulse_at = now
+        if self.state == State.CONFIRMING:
+            # 확인은 끝났다 — 기다리는 동안 확인 질문을 다시 묻거나 시한으로 접지 않는다. 이 시계가 다시 켜지면
+            # 새 확인 질문이 열린 것이라 이 출발은 접는다(_depart_grip_tick).
+            self._confirm_deadline = None
+            self._confirm_reask_at = None
+        return [Haptic(HAPTIC_PATTERN_HANDLE_HINT), Say(MSG_HANDLE_HINT, priority="response")]
+
+    def _depart_grip_tick(self, now: float, nav_ready: bool) -> list:
+        intent, dest, bounds, since, state = self._depart_grip
+        still = self.state == state and (state != State.CONFIRMING or (
+            self._confirming_dest_id == dest.id
+            and self._confirm_deadline is None and self._confirm_reask_at is None))
+        if not still:
+            # 그 사이 거절·취소·호출·비상정지·새 확인 질문으로 자리가 바뀌었다 — 출발하지 않는다.
+            self._depart_grip = None
+            return []
+        if (self._grip.fresh(now) and now - since < self.grip_wait_timeout_sec
+                and not self._holding(now, self.grip_enter_window_sec, since=since)):
+            if now - (self._depart_grip_pulse_at or since) >= self.grip_hint_pulse_sec:
+                self._depart_grip_pulse_at = now
+                return [Haptic(HAPTIC_PATTERN_HANDLE_HINT)]
+            return []
+        # 잡았거나, 시간이 다 됐거나, 센서 소식이 끊겼다 — 출발한다. 관문(비상정지·Nav2 준비)은 on_intent 가 다시 본다.
+        self._depart_grip = None
+        self._depart_grip_passed = True
+        try:
+            return self.on_intent(intent, dest, bounds, nav_ready, now)
+        finally:
+            self._depart_grip_passed = False
 
     def _start_grip_wait(self, now: float) -> list:
         """수락 뒤 손잡이를 내준 순간(회전 완료·실패·생략). 힌트 + 진동.
@@ -5390,6 +5465,7 @@ class MissionLogic:
         # 새 대화다 — 온보딩 되묻기 사다리가 돌고 있었다면 청산한다.
         self._forget_dest_prompt()
         self._idle_ladder.reset()   # 원칙 8 — 질문 없는 상태의 되묻기 횟수도 처음부터
+        self._depart_grip = None    # 출발 직전 잡기 대기 중의 호출 — 새 대화다, 그 출발은 접는다(2026-11-25)
         if self.state in (State.WAITING, State.WAITING_RELEASE):
             # 대기를 이어 가며 새 대화로 받는다(2026-10-07, 호출 반응표). 대기는
             # 목적지가 정해질 때 끝나고, 대기 시간도 그대로다 — 멀리서 로봇을 찾으려
@@ -6579,7 +6655,7 @@ class MissionLogic:
                 # 나가는 동안 TTS 가 버린다.
                 asked = self._wait_question_tick(now)
                 actions.extend(asked)
-                if not asked:
+                if not asked and self._depart_grip is None:   # 출발 직전 잡기 요청에 대기 알림을 얹지 않는다
                     actions.extend(self._beacon_tick(now))
 
         elif self.state == State.RETURNING:
@@ -6663,6 +6739,10 @@ class MissionLogic:
                         # 멘트 완주를 기다려 낡은 소식이 된다.
                         actions.append(Say(MSG_ESTOP_RELEASED, priority="emergency"))
 
+        # 출발 직전 잡기 대기(2026-11-25) — 상태 분기 뒤에 본다: 여기서 출발해 NAVIGATING 이 돼도 이번 tick 의
+        # nav_status(옛 goal 의 값)로 도착·실패를 판정하지 않는다.
+        if self._depart_grip is not None:
+            actions.extend(self._depart_grip_tick(now, nav_ready))
         # 홈 알림은 상태 분기 뒤에 본다 — 이번 tick 에 IDLE 을 떠났으면 박자를 지운다.
         actions.extend(self._home_beacon_tick(now))
         return actions
@@ -6933,6 +7013,7 @@ class MissionLogic:
 
     def _to_idle(self) -> None:
         self.state = State.IDLE
+        self._depart_grip = None
         self._spk_gate.reset()
         self.active_destination = None
         self._arrived_destination = None

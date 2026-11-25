@@ -2434,8 +2434,10 @@ class MissionManagerNode(Node):
             self._nav_distance_remaining() if status == NavStatus.RUNNING else None
         )
         # Nav2 준비 여부는 손 놓침 뒤 자동 재출발에만 쓴다 — 그때만 묻는다.
+        # 출발 직전 잡기 대기(2026-11-25)도 tick 이 출발시키므로 그동안은 묻는다.
         nav_ready = (self._nav2_ready()
-                     if self.logic.dialog_state == DIALOG_PAUSED_HANDLE else True)
+                     if (self.logic.dialog_state == DIALOG_PAUSED_HANDLE or self.logic.depart_grip_pending)
+                     else True)
         dialog_before = self.logic.dialog_state
         actions = self.logic.on_tick(self._now(), status, distance, nav_ready=nav_ready)
         # 대장(P1): 확인 대기(CONFIRMING)였다가 출발 없이 접혔으면(거절·시간초과·호출로 접음)
