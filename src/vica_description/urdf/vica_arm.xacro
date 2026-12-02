@@ -3,6 +3,7 @@
      원본은 나노 쪽이다. 팔 치수를 고칠 땐 거기 먼저 고치고 여기로 다시 복사한다.
      바꾼 곳: ① meshes_file_direction(vica_description/meshes/arm)
               ② joint2 origin z 0.0595 -> 0.045 (12-02 사용자 실측: 서보 11번 밑면 -> 서보 12번 축 45 mm. 나노 원본은 0.0595)
+              ③ joint1~4 effort 1000 -> 4.1 N·m (12-02 사용자 확인 XM430-W350, 12 V 정지 토크. Isaac 관절 구동 최대 힘으로 쓰임)
      VICA.xacro 가 prefix="arm_" 로 부른다. -->
 
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -62,7 +63,7 @@
       <child link="${prefix}link2"/>
       <origin xyz="0.012 0.0 0.0" rpy="0 0 0"/>
       <axis xyz="0 0 1"/>
-      <limit velocity="4.8" effort="1000" lower="${-pi}" upper="${pi}" />
+      <limit velocity="4.8" effort="4.1" lower="${-pi}" upper="${pi}" />
       <dynamics damping="0.1"/>
     </joint>
 
@@ -98,7 +99,7 @@
       <child link="${prefix}link3"/>
       <origin xyz="0.0 0.0 0.045" rpy="0 0 0"/>  <!-- 12-02 실측 45 mm (원본 0.0595) -->
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="1000" lower="${-2.15}" upper="${1.5}" />
+      <limit velocity="4.8" effort="4.1" lower="${-2.15}" upper="${1.5}" />
       <dynamics damping="0.1"/>
     </joint>
 
@@ -150,7 +151,7 @@
       <child link="${prefix}link4"/>
       <origin xyz="${upper_arm_offset_x} 0 ${upper_arm_dz}" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="1000" lower="${-1.5}" upper="${1.57}" />
+      <limit velocity="4.8" effort="4.1" lower="${-1.5}" upper="${1.57}" />
       <dynamics damping="0.1"/>
     </joint>
 
@@ -201,7 +202,7 @@
       <child link="${prefix}link5"/>
       <origin xyz="${forearm_len} 0.0 0.0" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <limit velocity="4.8" effort="1000" lower="${-1.7}" upper="${1.97}" />
+      <limit velocity="4.8" effort="4.1" lower="${-1.7}" upper="${1.97}" />
       <dynamics damping="0.1"/>
     </joint>
 

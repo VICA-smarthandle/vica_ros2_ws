@@ -9,7 +9,12 @@
      base_link = 전체 - 바퀴·캐스터·라이다 3.4325 - 팔 1.1208 - 빈 짐칸 0.5.
      팔 1.1208 = 기둥 0.3 + vica_arm.xacro 링크 7개 합 0.8208. 팔 질량을 고치면 여기도 고친다. -->
 <xacro:property name="robot_total_mass" value="20.0" />
-<xacro:property name="wheels_sensors_mass" value="3.4325" />
+<!-- 구동륜 = MDH100 인휠모터(감속기·엔코더 일체) 제조사 무게 3 kg (12-02 사용자 결정). CAD 0.566 kg 이었다.
+     관성은 CAD 값을 질량 비율로 키운 근사. -->
+<xacro:property name="wheel_mass" value="3.0" />
+<xacro:property name="wheel_inertia_scale" value="${wheel_mass / 0.5663250710944822}" />
+<!-- 바퀴 2 + 캐스터 4 + 라이다 = 2 x wheel_mass + 2.2998(캐스터·라이다 CAD 합) -->
+<xacro:property name="wheels_sensors_mass" value="${2*wheel_mass + 2.2998}" />
 <xacro:property name="arm_total_mass" value="1.1208" />
 <xacro:property name="cargo_shell_mass" value="0.5" />
 <!-- 상부 프레임(3030 프로파일 1.49 m + 기둥 4개 0.22 m) x 약 0.9 kg/m 추정 [미측정] -->
@@ -228,8 +233,8 @@
 <link name="left_wheel_1">
   <inertial>
     <origin xyz="2.0539125955565396e-15 0.03668765550201605 0.0" rpy="0 0 0"/>
-    <mass value="0.5663250710944822"/>
-    <inertia ixx="0.000634" iyy="0.001025" izz="0.000634" ixy="0.0" iyz="-0.0" ixz="0.0"/>
+    <mass value="${wheel_mass}"/>
+    <inertia ixx="${0.000634 * wheel_inertia_scale}" iyy="${0.001025 * wheel_inertia_scale}" izz="${0.000634 * wheel_inertia_scale}" ixy="0.0" iyz="-0.0" ixz="0.0"/>
   </inertial>
   <visual>
     <origin xyz="-0.154 ${-wheel_y} 0.084" rpy="0 0 0"/>
@@ -249,8 +254,8 @@
 <link name="right_wheel_1">
   <inertial>
     <origin xyz="-0.00046568184733652984 -0.03568765550201608 0.0009570426748952837" rpy="0 0 0"/>
-    <mass value="0.5663250710944814"/>
-    <inertia ixx="0.000634" iyy="0.001025" izz="0.000634" ixy="0.0" iyz="0.0" ixz="-0.0"/>
+    <mass value="${wheel_mass}"/>
+    <inertia ixx="${0.000634 * wheel_inertia_scale}" iyy="${0.001025 * wheel_inertia_scale}" izz="${0.000634 * wheel_inertia_scale}" ixy="0.0" iyz="0.0" ixz="-0.0"/>
   </inertial>
   <visual>
     <origin xyz="-0.154 ${wheel_y} 0.084" rpy="0 0 0"/>
