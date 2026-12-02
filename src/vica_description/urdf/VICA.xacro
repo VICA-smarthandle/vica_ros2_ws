@@ -98,9 +98,12 @@
      z = 0.0913(지면) - 0.190(base_link) = -0.0987.
      [실측 확인] 센서가 범퍼 앞면(+0.305)보다 튀어나와 있으면 usonic_x 와
      footprint 앞단을 함께 키워야 한다(같은 문서 §6.6 주의). -->
+<!-- 2026-12-02 사용자 실측(ultrasonic 그림): 차체 610 x 400 mm 모서리에서 센서 중심까지 앞·뒷면 90 mm,
+     옆면 60 mm 안쪽, 높이 전부 지면 90 mm. -> 앞·뒤 y = 0.200 - 0.090 = ±0.110, z = 0.090 - 0.190 = -0.100.
+     (08-31 값 107 mm·91.3 mm 에서 3 mm·1.3 mm 차) -->
 <xacro:property name="usonic_x" value="0.305" />
-<xacro:property name="usonic_y" value="0.107" />
-<xacro:property name="usonic_z" value="-0.0987" />
+<xacro:property name="usonic_y" value="0.110" />
+<xacro:property name="usonic_z" value="-0.100" />
 <!-- 2026-08-24 줄자 실측으로 확정. 앞서 있던 1075 mm 는 2026-08-18 이설 때 넣은
      설계값이었고 한 번도 재본 적이 없었다. 이번 재부착으로 실제 높이가 바뀌었다.
      바닥에서 카메라 몸체 중앙까지 실측 910 mm (D455 는 렌즈가 몸체 중앙 높이에
@@ -475,7 +478,9 @@
 </joint>
 
 <!-- ── 2026-09-23 초음파 6개 추가 → 8개 배치 (자리↔주소 실측표: devlog/2026-09-22-esp32-스마트핸들-이식.md) ──
-     아래 x/y 는 줄자 실측이 **아니라 차체 치수(footprint 주석)에서 추정한 값**이다 [미검증].
+     2026-12-02 사용자 실측으로 바꿨다(위 usonic_x 주석): 옆면 센서는 차체 앞·뒤 모서리에서 60 mm 안쪽,
+     옆면(y ±0.200)에 붙어 있다. 아래 옛 추정 설명은 기록으로 남긴다.
+     (옛) 아래 x/y 는 줄자 실측이 **아니라 차체 치수(footprint 주석)에서 추정한 값**이었다.
      기준은 앞 센서와 같은 차체 중심이고, joint 에서 axle_offset_x 를 뺀다.
        바퀴 옆(1·4번)      x = +0.154 (구동륜 축)          y = ±0.225 (차체 반폭)
        뒷바퀴 옆(8·5번)    x = -0.252 (앞 캐스터 x 의 대칭 가정) y = ±0.225
@@ -484,9 +489,9 @@
      yaw 는 센서가 보는 방향: 왼쪽 +90° / 오른쪽 -90° / 후방 180°. 부채꼴(Range)은 이
      방향으로 그려지므로, RViz 에서 실물과 어긋나면 **줄자로 재서 이 값들을 고친다.**
      link 이름은 user_guidance.yaml 의 ultrasonic_frame_ids 와 반드시 일치해야 한다. -->
-<xacro:property name="usonic_side_x"       value="0.154" />
-<xacro:property name="usonic_side_y"       value="0.225" />
-<xacro:property name="usonic_rear_wheel_x" value="-0.252" />
+<xacro:property name="usonic_side_x"       value="${0.305 - 0.060}" />   <!-- 앞 모서리에서 60 mm 안쪽 -->
+<xacro:property name="usonic_side_y"       value="0.200" />                <!-- 차체 옆면 -->
+<xacro:property name="usonic_rear_wheel_x" value="${-0.305 + 0.060}" />  <!-- 뒤 모서리에서 60 mm 안쪽 -->
 <xacro:property name="usonic_rear_x"       value="-0.305" />
 
 <xacro:macro name="usonic_link" params="name x y yaw">
