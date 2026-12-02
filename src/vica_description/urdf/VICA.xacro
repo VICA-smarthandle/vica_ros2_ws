@@ -211,7 +211,12 @@
        2026-12-02 visual 을 실측 차체 상자 + 라이다 받침으로 바꿨다(collision 은 위 결정대로 그대로).
        base_link_mast.stl 은 차체 윗면 0.363·뒤 아래가 깎인 옛 형상이라 뒤 초음파 4개가 떠 보였다.
        lidar_base.stl = base_link_mast.stl 에서 라이다 아래 원통만 잘라 밑동을 0.355 로 내린 것.
-       마스트·손잡이는 mast_link·handle_link 로 따로 둔다. -->
+       마스트·손잡이는 mast_link·handle_link 로 따로 둔다.
+       2026-12-02 collision 도 실측 차체 상자 + 라이다 받침 원통으로 바꿨다(사용자 승인). 위 "재실측 전에는
+       안 바꾼다" 조건이 이날 차체 실측으로 충족됨. 옛 base_link.stl 은 뒤 -0.659·높이 0.863 까지(옛 레일·마스트)라
+       Isaac 볼록 껍질이 접힌 팔·짐칸 안쪽까지 채웠다. base_link.stl 파일은 계약 시험
+       (test_footprint_contract·test_slice_height_contract)이 직접 읽으므로 지우지 않는다.
+       URDF collision 은 운영(RViz·Nav2 footprint·나노 MoveIt)이 쓰지 않는다. -->
   <visual>
     <origin xyz="${(body_front_x + body_rear_x)/2} 0 ${(body_z_bottom + body_top_z)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry>
@@ -227,9 +232,16 @@
     <material name="body_blue"/>
   </visual>
   <collision>
-    <origin xyz="${-axle_offset_x} 0 -${body_center_z}" rpy="0 0 0"/>
+    <origin xyz="${(body_front_x + body_rear_x)/2} 0 ${(body_z_bottom + body_top_z)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/base_link.stl" scale="0.001 0.001 0.001"/>
+      <box size="${body_front_x - body_rear_x} ${body_width} ${body_top_z - body_z_bottom}"/>
+    </geometry>
+  </collision>
+  <!-- 라이다 받침 원통: lidar_base.stl 범위(x -0.005~0.067, 지름 72 mm, 지면 0.355~0.385) -->
+  <collision>
+    <origin xyz="0.031 0 ${(body_top_z + 0.385)/2 - base_link_height}" rpy="0 0 0"/>
+    <geometry>
+      <cylinder radius="0.036" length="${0.385 - body_top_z}"/>
     </geometry>
   </collision>
 </link>
