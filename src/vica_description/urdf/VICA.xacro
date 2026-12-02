@@ -2,6 +2,20 @@
 <robot name="VICA" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
 <xacro:include filename="$(find vica_description)/urdf/materials.xacro" />
+<xacro:include filename="$(find vica_description)/urdf/vica_arm.xacro" />
+
+<!-- ── 2026-12-02 질량 맞춤 (Isaac Sim 용) ─────────────────────────────
+     실제 무게 약 20 kg(팔·빈 짐칸 포함, 사용자). CAD base_link 90.85 kg 은 틀린 값이었다.
+     base_link = 전체 - 바퀴·캐스터·라이다 3.4325 - 팔 1.1208 - 빈 짐칸 0.5.
+     팔 1.1208 = 기둥 0.3 + vica_arm.xacro 링크 7개 합 0.8208. 팔 질량을 고치면 여기도 고친다. -->
+<xacro:property name="robot_total_mass" value="20.0" />
+<xacro:property name="wheels_sensors_mass" value="3.4325" />
+<xacro:property name="arm_total_mass" value="1.1208" />
+<xacro:property name="cargo_shell_mass" value="0.5" />
+<xacro:property name="base_mass" value="${robot_total_mass - wheels_sensors_mass - arm_total_mass - cargo_shell_mass}" />
+<xacro:property name="base_mass_scale" value="${base_mass / 90.84709962539795}" />
+<!-- 짐칸에 실은 짐(kg). 시뮬에서 xacro VICA.xacro cargo_mass:=10 처럼 준다. 실주행 TF 에는 영향 없다. -->
+<xacro:arg name="cargo_mass" default="0.0" />
 <!-- Measured heights from the ground-aligned base_footprint. -->
 <!-- base_link=0.190, laser_frame=0.382, camera_link=0.320 [m] -->
 <!-- 이 값을 바꾸면 base_link/laser_frame 메시(visual·collision 4곳)만 따라온다.
@@ -150,8 +164,9 @@
 <link name="base_link">
   <inertial>
     <origin xyz="${0.004031215194176557 - axle_offset_x} 3.002726997808124e-17 0.03506562657816282" rpy="0 0 0"/>
-    <mass value="90.84709962539795"/>
-    <inertia ixx="2.402108" iyy="3.622523" izz="4.166828" ixy="0.0" iyz="-0.0" ixz="0.343284"/>
+    <!-- 2026-12-02 CAD 90.85 kg -> 실제 무게 맞춤(base_mass, 아래 계산). 관성은 같은 비율로 줄인 근사. -->
+    <mass value="${base_mass}"/>
+    <inertia ixx="${2.402108 * base_mass_scale}" iyy="${3.622523 * base_mass_scale}" izz="${4.166828 * base_mass_scale}" ixy="0.0" iyz="-0.0" ixz="${0.343284 * base_mass_scale}"/>
   </inertial>
   <!-- 2026-08-18 마스트 재설계 형상 - **visual 만** 교체한다(사용자 확정).
        base_link_mast.stl 은 base_link.stl 을 이렇게 가공한 것이다:
@@ -488,5 +503,103 @@
   <origin xyz="0 0 0" rpy="-${pi/2} 0 -${pi/2}"/>
   <parent link="camera_link"/>
   <child  link="camera_optical_frame"/>
+</joint>
+<!-- ── 2026-12-02 매니퓰레이터 (엘리베이터 버튼 팔) ─────────────────────
+     모양·관절은 vica_arm.xacro(나노 원본 복사), 링크·관절 이름은 전부 arm_ 접두어.
+     arm_camera_link(손목 카메라)는 본체 D455 camera_link 와 다른 프레임이다.
+     장착 위치는 나노 config/scene.yaml 의 mount 값(base_link 기준, 이미 구동륜 축 원점):
+       오른쪽 171.25 mm · 기둥 바닥 지면 0.415 m (10-16 줄자), 앞 범퍼 → 기둥 가운데 125 mm 뒤 (10-18 실측).
+     실물 팔 각도는 나노(도메인 77)에만 있다. NX 의 joint_state_publisher 는 홈 자세로 채운다
+     (robot_state.launch.py ARM_HOME). -->
+<xacro:property name="arm_mount_x" value="0.026" />
+<xacro:property name="arm_mount_y" value="-0.17125" />
+<xacro:property name="arm_mount_z" value="0.225" />
+<xacro:property name="arm_mount_yaw" value="0.0" />
+<!-- 받침 기둥 165.3 mm, 앞뒤 35 x 좌우 55 mm (나노 vica_manipulator.urdf.xacro, 10-02 실측) -->
+<xacro:property name="arm_pillar_h" value="0.1653" />
+
+<link name="arm_pillar_link">
+  <visual>
+    <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
+    <geometry><box size="0.035 0.055 ${arm_pillar_h}"/></geometry>
+    <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
+    <geometry><box size="0.035 0.055 ${arm_pillar_h}"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="0 0 ${arm_pillar_h/2}"/>
+    <mass value="0.3"/>
+    <inertia ixx="1e-3" ixy="0" ixz="0" iyy="1e-3" iyz="0" izz="1e-4"/>
+  </inertial>
+</link>
+
+<joint name="arm_mount_joint" type="fixed">
+  <origin xyz="${arm_mount_x} ${arm_mount_y} ${arm_mount_z}" rpy="0 0 ${arm_mount_yaw}"/>
+  <parent link="base_link"/>
+  <child link="arm_pillar_link"/>
+</joint>
+
+<joint name="arm_pillar_to_base" type="fixed">
+  <origin xyz="0 0 ${arm_pillar_h}" rpy="0 0 0"/>
+  <parent link="arm_pillar_link"/>
+  <child link="arm_link1"/>
+</joint>
+
+<xacro:vica_arm prefix="arm_" />
+
+<!-- ── 2026-12-02 짐칸 (윗면 열린 상자) ──────────────────────────────
+     나노 config/scene.yaml cargo_bin 값(base_link 기준): 300 x 420 x 160 mm(420 이 앞뒤, 10-16 사용자 실측),
+     중심 (-0.123, 0.008, 0.335) -> 바닥 지면 0.445 m. 앞면은 범퍼에서 64 mm 뒤(10-18 실측).
+     cargo_link 원점 = 짐칸 바닥 아래면 가운데. 벽 두께 5 mm 는 추정값이다 [미측정].
+     질량 = 빈 짐칸 0.5 kg(사용자) + cargo_mass. 관성은 속이 찬 상자 근사, 무게중심은 상자 가운데. -->
+<xacro:property name="cargo_x" value="-0.123" />
+<xacro:property name="cargo_y" value="0.008" />
+<xacro:property name="cargo_z_bottom" value="${0.335 - 0.080}" />
+<xacro:property name="cargo_len" value="0.420" />
+<xacro:property name="cargo_wid" value="0.300" />
+<xacro:property name="cargo_hgt" value="0.160" />
+<xacro:property name="cargo_wall" value="0.005" />
+<xacro:property name="cargo_mass_total" value="${cargo_shell_mass + float($(arg cargo_mass))}" />
+
+<xacro:macro name="cargo_panel" params="x y z sx sy sz">
+  <visual>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+    <material name="cargo_grey"><color rgba="0.45 0.45 0.45 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+  </collision>
+</xacro:macro>
+
+<link name="cargo_link">
+  <!-- 바닥 -->
+  <xacro:cargo_panel x="0" y="0" z="${cargo_wall/2}" sx="${cargo_len}" sy="${cargo_wid}" sz="${cargo_wall}"/>
+  <!-- 앞·뒤 벽 -->
+  <xacro:cargo_panel x="${cargo_len/2 - cargo_wall/2}" y="0" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_wall}" sy="${cargo_wid}" sz="${cargo_hgt - cargo_wall}"/>
+  <xacro:cargo_panel x="${-cargo_len/2 + cargo_wall/2}" y="0" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_wall}" sy="${cargo_wid}" sz="${cargo_hgt - cargo_wall}"/>
+  <!-- 왼쪽·오른쪽 벽 -->
+  <xacro:cargo_panel x="0" y="${cargo_wid/2 - cargo_wall/2}" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_len - 2*cargo_wall}" sy="${cargo_wall}" sz="${cargo_hgt - cargo_wall}"/>
+  <xacro:cargo_panel x="0" y="${-cargo_wid/2 + cargo_wall/2}" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_len - 2*cargo_wall}" sy="${cargo_wall}" sz="${cargo_hgt - cargo_wall}"/>
+  <inertial>
+    <origin xyz="0 0 ${cargo_hgt/2}" rpy="0 0 0"/>
+    <mass value="${cargo_mass_total}"/>
+    <inertia ixx="${cargo_mass_total/12*(cargo_wid**2 + cargo_hgt**2)}" ixy="0" ixz="0"
+             iyy="${cargo_mass_total/12*(cargo_len**2 + cargo_hgt**2)}" iyz="0"
+             izz="${cargo_mass_total/12*(cargo_len**2 + cargo_wid**2)}"/>
+  </inertial>
+</link>
+
+<joint name="cargo_joint" type="fixed">
+  <origin xyz="${cargo_x} ${cargo_y} ${cargo_z_bottom}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="cargo_link"/>
 </joint>
 </robot>
