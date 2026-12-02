@@ -13,6 +13,10 @@
      관성은 CAD 값을 질량 비율로 키운 근사. -->
 <xacro:property name="wheel_mass" value="3.0" />
 <xacro:property name="wheel_inertia_scale" value="${wheel_mass / 0.5663250710944822}" />
+<!-- MDH100 정격 3.2 N·m, 최대 6.4 N·m (12-02 사용자 확인), 최대 430 rpm = 45.0 rad/s (제조사 사양 검색 요약, 토크 값이 사용자 값과 일치).
+     Isaac 바퀴 구동 maxForce·속도 한계로 쓰인다. 운영 모터 노드는 이 값을 안 쓴다. -->
+<xacro:property name="wheel_max_torque" value="6.4" />
+<xacro:property name="wheel_max_speed" value="${430 * 2 * pi / 60}" />
 <!-- 바퀴 2 + 캐스터 4 + 라이다 = 2 x wheel_mass + 2.2998(캐스터·라이다 CAD 합) -->
 <xacro:property name="wheels_sensors_mass" value="${2*wheel_mass + 2.2998}" />
 <xacro:property name="arm_total_mass" value="1.1208" />
@@ -393,6 +397,7 @@
   <parent link="base_link"/>
   <child link="left_wheel_1"/>
   <axis xyz="0.0 1.0 0.0"/>
+  <limit effort="${wheel_max_torque}" velocity="${wheel_max_speed}"/>
 </joint>
 
 <joint name="right_wheel_joint" type="continuous">
@@ -400,6 +405,7 @@
   <parent link="base_link"/>
   <child link="right_wheel_1"/>
   <axis xyz="0.0 1.0 0.0"/>
+  <limit effort="${wheel_max_torque}" velocity="${wheel_max_speed}"/>
 </joint>
 
 <joint name="front_left_caster_wheel_joint" type="continuous">
