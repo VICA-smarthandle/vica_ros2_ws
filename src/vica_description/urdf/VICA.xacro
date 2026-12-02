@@ -12,8 +12,28 @@
 <xacro:property name="wheels_sensors_mass" value="3.4325" />
 <xacro:property name="arm_total_mass" value="1.1208" />
 <xacro:property name="cargo_shell_mass" value="0.5" />
-<xacro:property name="base_mass" value="${robot_total_mass - wheels_sensors_mass - arm_total_mass - cargo_shell_mass}" />
+<!-- 상부 프레임(3030 프로파일 1.49 m + 기둥 4개 0.22 m) x 약 0.9 kg/m 추정 [미측정] -->
+<xacro:property name="top_frame_mass" value="1.5" />
+<!-- 팔 뒤 지지대 40x40x238 mm 추정 질량 [미측정] -->
+<xacro:property name="arm_rest_mass" value="0.2" />
+<!-- 마스트 사각 기둥·하우징(리니어 모터 포함)·손잡이 추정 질량 [미측정] -->
+<xacro:property name="mast_mass" value="1.4" />
+<xacro:property name="handle_housing_mass" value="0.5" />
+<xacro:property name="handle_mass" value="0.25" />
+<xacro:property name="base_mass" value="${robot_total_mass - wheels_sensors_mass - arm_total_mass - cargo_shell_mass - top_frame_mass - arm_rest_mass - mast_mass - handle_housing_mass - handle_mass}" />
 <xacro:property name="base_mass_scale" value="${base_mass / 90.84709962539795}" />
+<!-- 상부 프레임 치수(12-02 사용자 실측, 설명은 top_frame_link 주석) -->
+<xacro:property name="body_top_z" value="0.355" />  <!-- 12-02 사용자: 라이다 달린 차체 윗면 지면 35.5 cm -->
+<!-- 차체 상자(visual): 앞뒤 610 x 좌우 400 mm, 지면 0.030 ~ body_top_z (12-02 사용자 실측).
+     앞뒤 끝은 footprint 와 같다(앞 +0.151, 뒤 -0.459, base_link 기준). -->
+<xacro:property name="body_front_x" value="0.151" />
+<xacro:property name="body_rear_x" value="-0.459" />
+<xacro:property name="body_width" value="0.400" />
+<xacro:property name="body_z_bottom" value="0.030" />
+<xacro:property name="frame_post_h" value="0.055" />
+<xacro:property name="frame_len" value="0.500" />
+<xacro:property name="frame_wid" value="0.305" />
+<xacro:property name="frame_bar" value="0.030" />
 <!-- 짐칸에 실은 짐(kg). 시뮬에서 xacro VICA.xacro cargo_mass:=10 처럼 준다. 실주행 TF 에는 영향 없다. -->
 <xacro:arg name="cargo_mass" default="0.0" />
 <!-- Measured heights from the ground-aligned base_footprint. -->
@@ -175,11 +195,22 @@
          - 그립은 형태 그대로 지면 1.045~1.075 (카메라 높이)
        collision 은 base_link.stl 원본 그대로다 - footprint·계약 시험의 실측
        기준이라 실물 완성 후 재실측 전에는 바꾸지 않는다.
-       실물 CAD 가 나오면 이 메시를 교체한다. -->
+       실물 CAD 가 나오면 이 메시를 교체한다.
+       2026-12-02 visual 을 실측 차체 상자 + 라이다 받침으로 바꿨다(collision 은 위 결정대로 그대로).
+       base_link_mast.stl 은 차체 윗면 0.363·뒤 아래가 깎인 옛 형상이라 뒤 초음파 4개가 떠 보였다.
+       lidar_base.stl = base_link_mast.stl 에서 라이다 아래 원통만 잘라 밑동을 0.355 로 내린 것.
+       마스트·손잡이는 mast_link·handle_link 로 따로 둔다. -->
+  <visual>
+    <origin xyz="${(body_front_x + body_rear_x)/2} 0 ${(body_z_bottom + body_top_z)/2 - base_link_height}" rpy="0 0 0"/>
+    <geometry>
+      <box size="${body_front_x - body_rear_x} ${body_width} ${body_top_z - body_z_bottom}"/>
+    </geometry>
+    <material name="body_blue"/>
+  </visual>
   <visual>
     <origin xyz="${-axle_offset_x} 0 -${body_center_z}" rpy="0 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/base_link_mast.stl" scale="0.001 0.001 0.001"/>
+      <mesh filename="package://vica_description/meshes/lidar_base.stl" scale="0.001 0.001 0.001"/>
     </geometry>
     <material name="body_blue"/>
   </visual>
@@ -507,26 +538,35 @@
 <!-- ── 2026-12-02 매니퓰레이터 (엘리베이터 버튼 팔) ─────────────────────
      모양·관절은 vica_arm.xacro(나노 원본 복사), 링크·관절 이름은 전부 arm_ 접두어.
      arm_camera_link(손목 카메라)는 본체 D455 camera_link 와 다른 프레임이다.
-     장착 위치는 나노 config/scene.yaml 의 mount 값(base_link 기준, 이미 구동륜 축 원점):
-       오른쪽 171.25 mm · 기둥 바닥 지면 0.415 m (10-16 줄자), 앞 범퍼 → 기둥 가운데 125 mm 뒤 (10-18 실측).
+     장착 위치 x·y 는 나노 config/scene.yaml 의 mount 값(base_link 기준, 이미 구동륜 축 원점):
+       오른쪽 171.25 mm (10-16 줄자), 앞 범퍼 → 기둥 가운데 125 mm 뒤 (10-18 실측).
+     높이는 12-02 사용자 실측: 프레임 아래면 → 서보 11번 밑면 195 mm, → 서보 12번 축(arm_joint2) 240 mm.
+       기구학 기준은 arm_joint2 축(지면 0.645)이다. vica_arm.xacro 는 link1 원점 → joint2 를 59.5 mm 로 두는데
+       실측은 45 mm 라 14.5 mm 다르다(팔 쪽 모델 문제, 나노 파일은 안 고침). 그래서 joint2 축을 실측에 맞추고
+       link1 원점(서보 밑면)은 지면 0.5855 로 그려진다(실물 0.600).
+       앞 기둥·뒤 지지대는 프레임 오른쪽 옆면에 붙어 있다(12-02 사용자) -> 둘 다 프레임 아래면(지면 0.405)부터. scene.yaml mount z 0.225 의 joint2 축은 지면 0.640 으로 실측과 5 mm 차.
      실물 팔 각도는 나노(도메인 77)에만 있다. NX 의 joint_state_publisher 는 홈 자세로 채운다
      (robot_state.launch.py ARM_HOME). -->
 <xacro:property name="arm_mount_x" value="0.026" />
 <xacro:property name="arm_mount_y" value="-0.17125" />
-<xacro:property name="arm_mount_z" value="0.225" />
+<xacro:property name="arm_mount_z" value="${body_top_z + frame_post_h - base_link_height}" />  <!-- 0.215 = 프레임 아래면 -->
+<xacro:property name="arm_joint2_above_frame" value="0.240" />  <!-- 프레임 아래면 → arm_joint2 축, 실측 -->
+<xacro:property name="arm_link1_to_joint2" value="0.0595" />    <!-- vica_arm.xacro joint2 origin z -->
 <xacro:property name="arm_mount_yaw" value="0.0" />
-<!-- 받침 기둥 165.3 mm, 앞뒤 35 x 좌우 55 mm (나노 vica_manipulator.urdf.xacro, 10-02 실측) -->
-<xacro:property name="arm_pillar_h" value="0.1653" />
+<!-- 앞 기둥: 좌우 58 x 앞뒤 40 mm (12-02 사용자 실측). 높이는 joint2 축 실측에서 거꾸로 계산 = 0.1805 m. -->
+<xacro:property name="arm_pillar_h" value="${arm_joint2_above_frame - arm_link1_to_joint2}" />
+<xacro:property name="arm_pillar_x" value="0.040" />
+<xacro:property name="arm_pillar_y" value="0.058" />
 
 <link name="arm_pillar_link">
   <visual>
     <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
-    <geometry><box size="0.035 0.055 ${arm_pillar_h}"/></geometry>
+    <geometry><box size="${arm_pillar_x} ${arm_pillar_y} ${arm_pillar_h}"/></geometry>
     <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
-    <geometry><box size="0.035 0.055 ${arm_pillar_h}"/></geometry>
+    <geometry><box size="${arm_pillar_x} ${arm_pillar_y} ${arm_pillar_h}"/></geometry>
   </collision>
   <inertial>
     <origin xyz="0 0 ${arm_pillar_h/2}"/>
@@ -548,6 +588,178 @@
 </joint>
 
 <xacro:vica_arm prefix="arm_" />
+
+<!-- 팔 뒤 지지대: 40 x 40 mm, 프레임 옆면에 붙어 프레임 아래면부터 238 mm -> 지면 0.405 ~ 0.643.
+     앞 기둥 중심에서 220 mm 뒤(12-02 사용자 실측). 좌우는 앞 기둥과 같은 줄로 둔 추정 [미측정].
+     홈 자세(접힘)의 위팔이 이 위에 얹힌다. -->
+<xacro:property name="arm_rest_h" value="0.238" />
+<xacro:property name="arm_rest_gap_x" value="0.220" />
+
+<link name="arm_rest_link">
+  <visual>
+    <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
+    <geometry><box size="0.040 0.040 ${arm_rest_h}"/></geometry>
+    <material name="silver"/>
+  </visual>
+  <collision>
+    <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
+    <geometry><box size="0.040 0.040 ${arm_rest_h}"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="0 0 ${arm_rest_h/2}"/>
+    <mass value="${arm_rest_mass}"/>
+    <inertia ixx="${arm_rest_mass/12*(0.04**2 + arm_rest_h**2)}" ixy="0" ixz="0"
+             iyy="${arm_rest_mass/12*(0.04**2 + arm_rest_h**2)}" iyz="0"
+             izz="${arm_rest_mass/12*(2*0.04**2)}"/>
+  </inertial>
+</link>
+
+<joint name="arm_rest_joint" type="fixed">
+  <origin xyz="${arm_mount_x - arm_rest_gap_x} ${arm_mount_y} ${arm_mount_z}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="arm_rest_link"/>
+</joint>
+
+<!-- 판·프로파일 박스(visual+collision) — 상부 프레임이 쓴다 -->
+<xacro:macro name="frame_box" params="x y z sx sy sz">
+  <visual>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+    <material name="silver"/>
+  </visual>
+  <collision>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+  </collision>
+</xacro:macro>
+
+<!-- ── 2026-12-02 상부 프레임 (팔·짐칸 받침) ──────────────────────────
+     사용자 실측(12-02): 라이다가 달린 차체 윗면 지면 0.350 m, 그 위 기둥 55 mm, 그 위에
+     3030 알루미늄 프로파일 사각 프레임 앞뒤 500 x 좌우 305 mm 가 차체 가운데에 얹혀 있다.
+     -> 프레임 아래면 지면 0.405, 윗면 0.435 m. 차체 가운데 = CAD 원점 = base_link x -axle_offset_x.
+     기둥은 프레임 네 모서리 아래 30 x 30 mm 로 둔 추정이다 [위치·단면 미측정].
+     차체 메시(base_link_mast.stl) 윗면은 0.363 m 라 실측 0.350 보다 1.3 cm 높다 — 메시는 그대로 둔다.
+     팔 앞 기둥·뒤 지지대는 프레임 오른쪽 옆면(-0.1525)에 붙는다. -->
+<!-- 프레임 치수 property 는 파일 위쪽(질량 맞춤 아래)에 있다 — 팔 장착 높이가 먼저 쓴다. -->
+
+
+<!-- top_frame_link 원점 = 프레임 아래면 가운데(지면 0.405) -->
+<link name="top_frame_link">
+  <!-- 앞뒤 방향 프로파일 2개(좌·우) -->
+  <xacro:frame_box x="0" y="${frame_wid/2 - frame_bar/2}" z="${frame_bar/2}" sx="${frame_len}" sy="${frame_bar}" sz="${frame_bar}"/>
+  <xacro:frame_box x="0" y="${-frame_wid/2 + frame_bar/2}" z="${frame_bar/2}" sx="${frame_len}" sy="${frame_bar}" sz="${frame_bar}"/>
+  <!-- 좌우 방향 프로파일 2개(앞·뒤), 앞뒤 프로파일 사이 -->
+  <xacro:frame_box x="${frame_len/2 - frame_bar/2}" y="0" z="${frame_bar/2}" sx="${frame_bar}" sy="${frame_wid - 2*frame_bar}" sz="${frame_bar}"/>
+  <xacro:frame_box x="${-frame_len/2 + frame_bar/2}" y="0" z="${frame_bar/2}" sx="${frame_bar}" sy="${frame_wid - 2*frame_bar}" sz="${frame_bar}"/>
+  <!-- 기둥 4개 (모서리 추정) -->
+  <xacro:frame_box x="${frame_len/2 - frame_bar/2}" y="${frame_wid/2 - frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <xacro:frame_box x="${frame_len/2 - frame_bar/2}" y="${-frame_wid/2 + frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <xacro:frame_box x="${-frame_len/2 + frame_bar/2}" y="${frame_wid/2 - frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <xacro:frame_box x="${-frame_len/2 + frame_bar/2}" y="${-frame_wid/2 + frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <inertial>
+    <origin xyz="0 0 ${frame_bar/2}" rpy="0 0 0"/>
+    <mass value="${top_frame_mass}"/>
+    <inertia ixx="${top_frame_mass/12*(frame_wid**2 + frame_bar**2)}" ixy="0" ixz="0"
+             iyy="${top_frame_mass/12*(frame_len**2 + frame_bar**2)}" iyz="0"
+             izz="${top_frame_mass/12*(frame_len**2 + frame_wid**2)}"/>
+  </inertial>
+</link>
+
+<joint name="top_frame_joint" type="fixed">
+  <origin xyz="${-axle_offset_x} 0 ${body_top_z + frame_post_h - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="top_frame_link"/>
+</joint>
+
+<!-- ── 2026-12-02 마스트 기둥·손잡이 하우징·손잡이 ───────────────────────
+     기둥 앞뒤 위치는 camera_x 실측(카메라 중심 base_link -0.379)에서 D455 두께 26 mm 를 더해
+     앞면 -0.392, 뒷면 -0.432 로 잡았다(옛 메시 기둥 위치와 일치). 단면 40 x 40, 가운데선 위.
+     기둥 윗끝 1.30 m 는 추정 [미측정].
+     손잡이 = handle.ver5.stl(12-02 사용자 설계 파일, mm). 세운 고리·굵은 막대 위, 목은 수평 —
+     STL 머리 축이 막대에 대해 24.4 도 꺾여 있어 rpy (90°, -24.4°, 0) 로 세우면 막대가 뒤로 24.8 도 내려간다(사진과 일치).
+     사용자 실측(12-02): 손잡이 윗면 지면 1.17 m, 기둥 뒷면 -> 손잡이 끝 210 mm.
+     리니어 모터로 위아래 움직이지만 지금 높이로 고정(사용자 결정).
+     하우징 = 기둥 뒷면 ~ 손잡이 목 끝(51 mm) 을 채우는 박스. 좌우 110·높이 140 mm·손잡이 좌우 -36 mm 는
+     사진에서 읽은 추정 [미측정]. -->
+<xacro:property name="mast_front_x" value="-0.392" />
+<xacro:property name="mast_back_x" value="-0.432" />
+<xacro:property name="mast_side" value="0.040" />
+<xacro:property name="mast_top_z" value="1.30" />
+<xacro:property name="handle_top_z" value="1.17" />
+<xacro:property name="handle_reach" value="0.210" />
+<xacro:property name="handle_y" value="-0.036" />
+<!-- handle_ver5.stl 을 rpy 로 돌린 뒤의 범위(m): 뒤 끝 x -0.115, 목 끝 x +0.044, 맨 위 z +0.014 -->
+<xacro:property name="handle_stl_rear" value="-0.115" />
+<xacro:property name="handle_stl_front" value="0.044" />
+<xacro:property name="handle_stl_top" value="0.014" />
+<xacro:property name="handle_x" value="${mast_back_x - handle_reach - handle_stl_rear}" />
+<xacro:property name="handle_z" value="${handle_top_z - handle_stl_top}" />
+<xacro:property name="housing_rear_x" value="${handle_x + handle_stl_front}" />
+<xacro:property name="housing_w" value="0.110" />
+<xacro:property name="housing_h" value="0.140" />
+
+<link name="mast_link">
+  <xacro:frame_box x="0" y="0" z="${(mast_top_z - body_top_z)/2}" sx="${mast_side}" sy="${mast_side}" sz="${mast_top_z - body_top_z}"/>
+  <inertial>
+    <origin xyz="0 0 ${(mast_top_z - body_top_z)/2}"/>
+    <mass value="${mast_mass}"/>
+    <inertia ixx="${mast_mass/12*(mast_side**2 + (mast_top_z - body_top_z)**2)}" ixy="0" ixz="0"
+             iyy="${mast_mass/12*(mast_side**2 + (mast_top_z - body_top_z)**2)}" iyz="0"
+             izz="${mast_mass/12*(2*mast_side**2)}"/>
+  </inertial>
+</link>
+<joint name="mast_joint" type="fixed">
+  <origin xyz="${(mast_front_x + mast_back_x)/2} 0 ${body_top_z - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="mast_link"/>
+</joint>
+
+<!-- 하우징: 기둥을 감싸며 손잡이 목까지. 원점 = 박스 가운데 -->
+<link name="handle_housing_link">
+  <visual>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
+    <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="0 0 0"/>
+    <mass value="${handle_housing_mass}"/>
+    <inertia ixx="${handle_housing_mass/12*(housing_w**2 + housing_h**2)}" ixy="0" ixz="0"
+             iyy="${handle_housing_mass/12*((mast_front_x - housing_rear_x)**2 + housing_h**2)}" iyz="0"
+             izz="${handle_housing_mass/12*((mast_front_x - housing_rear_x)**2 + housing_w**2)}"/>
+  </inertial>
+</link>
+<joint name="handle_housing_joint" type="fixed">
+  <origin xyz="${(mast_front_x + housing_rear_x)/2} ${handle_y} ${handle_z - 0.020 - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="handle_housing_link"/>
+</joint>
+
+<link name="handle_link">
+  <visual>
+    <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
+    <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>
+    <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
+    <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="-0.035 0 -0.040"/>
+    <mass value="${handle_mass}"/>
+    <inertia ixx="2e-4" ixy="0" ixz="0" iyy="6e-4" iyz="0" izz="5e-4"/>
+  </inertial>
+</link>
+<joint name="handle_joint" type="fixed">
+  <origin xyz="${handle_x} ${handle_y} ${handle_z - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="handle_link"/>
+</joint>
 
 <!-- ── 2026-12-02 짐칸 (윗면 열린 상자) ──────────────────────────────
      나노 config/scene.yaml cargo_bin 값(base_link 기준): 300 x 420 x 160 mm(420 이 앞뒤, 10-16 사용자 실측),
