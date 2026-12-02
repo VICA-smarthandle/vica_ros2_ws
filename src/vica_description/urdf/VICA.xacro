@@ -546,19 +546,18 @@
      장착 위치 x·y 는 나노 config/scene.yaml 의 mount 값(base_link 기준, 이미 구동륜 축 원점):
        오른쪽 171.25 mm (10-16 줄자), 앞 범퍼 → 기둥 가운데 125 mm 뒤 (10-18 실측).
      높이는 12-02 사용자 실측: 프레임 아래면 → 서보 11번 밑면 195 mm, → 서보 12번 축(arm_joint2) 240 mm.
-       기구학 기준은 arm_joint2 축(지면 0.645)이다. vica_arm.xacro 는 link1 원점 → joint2 를 59.5 mm 로 두는데
-       실측은 45 mm 라 14.5 mm 다르다(팔 쪽 모델 문제, 나노 파일은 안 고침). 그래서 joint2 축을 실측에 맞추고
-       link1 원점(서보 밑면)은 지면 0.5855 로 그려진다(실물 0.600).
-       앞 기둥·뒤 지지대는 프레임 오른쪽 옆면에 붙어 있다(12-02 사용자) -> 둘 다 프레임 아래면(지면 0.405)부터. scene.yaml mount z 0.225 의 joint2 축은 지면 0.640 으로 실측과 5 mm 차.
+       vica_arm.xacro 의 link1 원점 → joint2 는 실측 45 mm 로 고쳤다(나노 원본 59.5 mm, 사용자 12-02 확인).
+       -> 서보 11번 밑면 = 프레임 아래면 + 195 mm, joint2 축 = + 240 mm 로 두 실측이 같이 맞는다.
+       앞 기둥·뒤 지지대는 프레임 오른쪽 옆면에 붙어 있다(12-02 사용자) -> 둘 다 프레임 아래면(지면 0.410)부터. 나노 scene.yaml mount z 0.225 + 원본 59.5 mm 로는 joint2 축이 지면 0.640, 실측은 0.650.
      실물 팔 각도는 나노(도메인 77)에만 있다. NX 의 joint_state_publisher 는 홈 자세로 채운다
      (robot_state.launch.py ARM_HOME). -->
 <xacro:property name="arm_mount_x" value="0.026" />
 <xacro:property name="arm_mount_y" value="-0.17125" />
 <xacro:property name="arm_mount_z" value="${body_top_z + frame_post_h - base_link_height}" />  <!-- 0.215 = 프레임 아래면 -->
 <xacro:property name="arm_joint2_above_frame" value="0.240" />  <!-- 프레임 아래면 → arm_joint2 축, 실측 -->
-<xacro:property name="arm_link1_to_joint2" value="0.0595" />    <!-- vica_arm.xacro joint2 origin z -->
+<xacro:property name="arm_link1_to_joint2" value="0.045" />     <!-- vica_arm.xacro joint2 origin z (실측) -->
 <xacro:property name="arm_mount_yaw" value="0.0" />
-<!-- 앞 기둥: 좌우 58 x 앞뒤 40 mm (12-02 사용자 실측). 높이는 joint2 축 실측에서 거꾸로 계산 = 0.1805 m. -->
+<!-- 앞 기둥: 좌우 58 x 앞뒤 40 mm (12-02 사용자 실측). 높이 = 240 - 45 = 195 mm (실측 195 와 일치). -->
 <xacro:property name="arm_pillar_h" value="${arm_joint2_above_frame - arm_link1_to_joint2}" />
 <xacro:property name="arm_pillar_x" value="0.040" />
 <xacro:property name="arm_pillar_y" value="0.058" />
@@ -773,7 +772,9 @@
      질량 = 빈 짐칸 0.5 kg(사용자) + cargo_mass. 관성은 속이 찬 상자 근사, 무게중심은 상자 가운데. -->
 <xacro:property name="cargo_x" value="-0.123" />
 <xacro:property name="cargo_y" value="0.008" />
-<xacro:property name="cargo_z_bottom" value="${0.335 - 0.080}" />
+<!-- 짐칸 높이(12-02 사용자 실측): 프레임 윗면 위 슬라이딩 체결부 20 mm 위에 짐칸 바닥. scene.yaml 의 0.445 대신 이 값. -->
+<xacro:property name="cargo_mount_h" value="0.020" />
+<xacro:property name="cargo_z_bottom" value="${body_top_z + frame_post_h + frame_bar + cargo_mount_h - base_link_height}" />
 <xacro:property name="cargo_len" value="0.420" />
 <xacro:property name="cargo_wid" value="0.300" />
 <xacro:property name="cargo_hgt" value="0.160" />

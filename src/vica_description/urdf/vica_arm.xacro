@@ -1,7 +1,9 @@
 <?xml version="1.0"?>
 <!-- 출처: 나노 vica_manipulator_ws/src/vica_manipulator/urdf/arm.xacro (main c200d85, 2026-12-02 복사).
      원본은 나노 쪽이다. 팔 치수를 고칠 땐 거기 먼저 고치고 여기로 다시 복사한다.
-     바꾼 곳은 meshes_file_direction 하나(vica_description/meshes/arm). VICA.xacro 가 prefix="arm_" 로 부른다. -->
+     바꾼 곳: ① meshes_file_direction(vica_description/meshes/arm)
+              ② joint2 origin z 0.0595 -> 0.045 (12-02 사용자 실측: 서보 11번 밑면 -> 서보 12번 축 45 mm. 나노 원본은 0.0595)
+     VICA.xacro 가 prefix="arm_" 로 부른다. -->
 
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
@@ -94,7 +96,7 @@
     <joint name="${prefix}joint2" type="revolute">
       <parent link="${prefix}link2"/>
       <child link="${prefix}link3"/>
-      <origin xyz="0.0 0.0 0.0595" rpy="0 0 0"/>
+      <origin xyz="0.0 0.0 0.045" rpy="0 0 0"/>  <!-- 12-02 실측 45 mm (원본 0.0595) -->
       <axis xyz="0 1 0"/>
       <limit velocity="4.8" effort="1000" lower="${-2.15}" upper="${1.5}" />
       <dynamics damping="0.1"/>
