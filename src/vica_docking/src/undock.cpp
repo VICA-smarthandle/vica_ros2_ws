@@ -294,20 +294,31 @@ Cmd UndockController::on_timer(double now)
       turn_stop_deg_ = deg(turned);
       settle_until_ = now + 1.0;
     } else {
-      const UsMin all = us_min(now, true);   // 뒤 2 + 뒷바퀴 옆 2
+      const UsMin all = us_min(now, true);   // 뒤 2 + 뒷바퀴 옆 2(신선도·천천히 판정)
+      const UsMin rear_m = us_min(now, false);   // 뒤 2
+      std::optional<double> side_d;              // 뒷바퀴 옆 2
+      for (int i = kSideRight; i <= kSideLeft; ++i) {
+        if (us_has_[i]) {
+          side_d = side_d ? std::min(*side_d, us_r_[i]) : us_r_[i];
+        }
+      }
+      const bool rear_near = rear_m.d && *rear_m.d < p_.turn_stop_rear;
+      const bool side_near = side_d && *side_d < p_.turn_stop_side;
       const bool gyro_ok = now - (has_imu_t_ ? imu_t_ : 0.0) <= 0.3;
       std::string why;
       if (!gyro_ok) {
         why = "자이로 값이 안 들어옴";
       } else if (!all.fresh) {
         why = "초음파(뒤·옆뒤) 값이 안 들어옴";
-      } else if (all.d && *all.d < p_.turn_stop) {
-        why = "회전 중 초음파에 가까운 물체";
+      } else if (rear_near) {
+        why = "회전 중 뒤 초음파에 가까운 물체";
+      } else if (side_near) {
+        why = "회전 중 옆 초음파에 가까운 물체";
       } else if (sweep_hits_ >= 3) {
         why = "회전 반경 안에 라이다 점";
       }
-      const bool ok = gyro_ok && all.fresh && (!all.d || *all.d >= p_.turn_resume) &&
-        sweep_hits_ < 3;
+      const bool ok = gyro_ok && all.fresh && (!rear_m.d || *rear_m.d >= p_.turn_resume_rear) &&
+        (!side_d || *side_d >= p_.turn_resume_side) && sweep_hits_ < 3;
       if (!set_hold(now, why, ok) && !finished()) {
         // 가까운 것이 있으면 천천히(초음파 갱신 한 번 사이 손잡이 끝 이동 9 → 3.5 cm)
         const bool slow = (all.d && *all.d < p_.slow_dist) || slow_hits_ >= 3;

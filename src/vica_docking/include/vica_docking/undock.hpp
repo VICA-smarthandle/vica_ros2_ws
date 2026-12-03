@@ -35,8 +35,12 @@ struct UndockParams
   double wait_timeout{30.0};
   double release_s{1.0};
   double release_gap{0.03};
-  double turn_stop{0.25};
-  double turn_resume{0.30};
+  // 회전 중 멈춤·다시 출발 거리(12-03 사용자: 뒤 0.25 → 0.20 m, 뒷바퀴 옆 0.25 → 0.10 m). 다시 출발은 멈춤 + 5 cm.
+  // 접점 구조물을 단 뒤 95 cm 후진에서도 회전 끝 뒤오른쪽이 0.30~0.31 m 라 여유가 5~6 cm 뿐이었다(11-24).
+  double turn_stop_rear{0.20};
+  double turn_resume_rear{0.25};
+  double turn_stop_side{0.10};
+  double turn_resume_side{0.15};
   double slow_dist{0.40};
   // V자 검출 거르기(11-24 실기: 도크가 딸려 오다 풀리는 순간 한 장이 37.6 → 183.8 cm 로 튀어 후진이 28 cm 에서 끝났다)
   double jump_m{0.05};         // 직전에 받은 값에서 이만큼 넘게 뛰면 버린다(+ jump_rate × 지난 시간)

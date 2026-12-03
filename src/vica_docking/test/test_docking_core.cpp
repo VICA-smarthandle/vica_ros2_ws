@@ -694,3 +694,59 @@ TEST(Undock, ReanchorsWhenNewValueRepeats)
   EXPECT_NEAR(*c.last_x() - 0.151, 0.50, 0.02);
   EXPECT_EQ(c.rejected(), 4);
 }
+
+namespace
+{
+// 회전 단계에서만 뒤·옆 초음파 값을 바꿔 끝까지 돌린다(후진 중은 비어 있음)
+vd::UndockController run_turn_with_us(double rear_in_turn, double side_in_turn)
+{
+  vd::UndockController c;
+  Sim sim{{0.151 + 0.14, 0.0, 0.0}};
+  sim.tau = 0.20;
+  c.start(0.0);
+  const auto segs = dock_segments(true);
+  double t = 0.0, next_scan = 0.0, next_tick = 0.05, next_gyro = 0.0;
+  double next_us[4] = {0.0, 0.1, 0.25, 0.35};
+  vd::Cmd cmd;
+  unsigned seed = 41;
+  while (t < 80.0 && !c.finished()) {
+    if (t >= next_scan) {
+      c.on_scan(t, synth_scan(sim.r, segs, seed++), kAmin, kInc, 0.15);
+      next_scan += 1.0 / 12.1;
+    }
+    if (t >= next_gyro) {
+      c.on_gyro(t, sim.w);
+      next_gyro += 0.02;
+    }
+    const bool turning = c.phase() == vd::UndockPhase::kTurn;
+    for (int i = 0; i < 4; ++i) {
+      if (t >= next_us[i]) {
+        const bool rear = i == vd::kRearRight || i == vd::kRearLeft;
+        c.on_ultrasonic(i, t, turning ? (rear ? rear_in_turn : side_in_turn) : 0.80, 0.80);
+        next_us[i] += 0.5;
+      }
+    }
+    if (t >= next_tick) {
+      cmd = c.on_timer(t);
+      next_tick += 0.05;
+    }
+    sim.step(cmd, 0.01);
+    t += 0.01;
+  }
+  return c;
+}
+}  // namespace
+
+// 12-03 사용자: 회전 중 멈춤 거리 뒤 0.20 m · 뒷바퀴 옆 0.10 m(전에는 넷 다 0.25 m)
+TEST(Undock, TurnStopsAtRear20cmAndSide10cm)
+{
+  const auto pass = run_turn_with_us(0.22, 0.12);   // 11-24 실기 0.21~0.22 m 에서 멈췄던 값 — 이제는 끝까지 돈다
+  ASSERT_EQ(pass.phase(), vd::UndockPhase::kDone) << pass.result().why;
+  EXPECT_NEAR(pass.result().turned_deg, 180.0, 6.0);
+  const auto rear = run_turn_with_us(0.18, 0.80);
+  EXPECT_EQ(rear.result().fail, vd::Fail::kBlocked);
+  EXPECT_NE(rear.result().why.find("뒤 초음파"), std::string::npos) << rear.result().why;
+  const auto side = run_turn_with_us(0.80, 0.08);
+  EXPECT_EQ(side.result().fail, vd::Fail::kBlocked);
+  EXPECT_NE(side.result().why.find("옆 초음파"), std::string::npos) << side.result().why;
+}
