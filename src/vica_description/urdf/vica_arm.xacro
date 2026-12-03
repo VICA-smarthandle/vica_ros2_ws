@@ -4,6 +4,7 @@
      바꾼 곳: ① meshes_file_direction(vica_description/meshes/arm)
               ② joint2 origin z 0.0595 -> 0.045 (12-02 사용자 실측: 서보 11번 밑면 -> 서보 12번 축 45 mm. 나노 원본은 0.0595)
               ③ joint1~4 effort 1000 -> 4.1 N·m (12-02 사용자 확인 XM430-W350, 12 V 정지 토크. Isaac 관절 구동 최대 힘으로 쓰임)
+              ④ end_effector_link 에 inertial 0.001 kg (Isaac 이 없는 링크를 1 kg 으로 잡음)
      VICA.xacro 가 prefix="arm_" 로 부른다. -->
 
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -385,6 +386,8 @@
           <color rgba="1.0 0.0 0.0 1"/>
         </material>
       </visual>
+      <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡아 팔 끝이 1 kg 무거워졌다(12-02 Isaac 6.0.1) -->
+      <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
     </link>
 
   </xacro:macro>

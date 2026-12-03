@@ -29,7 +29,9 @@
 <xacro:property name="mast_mass" value="1.4" />
 <xacro:property name="handle_housing_mass" value="0.5" />
 <xacro:property name="handle_mass" value="0.25" />
-<xacro:property name="base_mass" value="${robot_total_mass - wheels_sensors_mass - arm_total_mass - cargo_shell_mass - top_frame_mass - arm_rest_mass - mast_mass - handle_housing_mass - handle_mass}" />
+<!-- inertial 0.001 kg 짜리 링크 10개(초음파 8·camera_link·arm_end_effector_link) -->
+<xacro:property name="tiny_links_mass" value="0.010" />
+<xacro:property name="base_mass" value="${-tiny_links_mass + robot_total_mass - wheels_sensors_mass - arm_total_mass - cargo_shell_mass - top_frame_mass - arm_rest_mass - mast_mass - handle_housing_mass - handle_mass}" />
 <xacro:property name="base_mass_scale" value="${base_mass / 90.84709962539795}" />
 <!-- 상부 프레임 치수(12-02 사용자 실측, 설명은 top_frame_link 주석) -->
 <xacro:property name="body_top_z" value="0.355" />  <!-- 12-02 사용자: 라이다 달린 차체 윗면 지면 35.5 cm -->
@@ -182,6 +184,12 @@
 <!-- CAD 실측: steer ±0.0845, wheel ±0.0795 -->
 <xacro:property name="caster_steer_y" value="0.0845" />
 <xacro:property name="caster_y" value="0.0795" />
+<!-- 캐스터 바퀴 12-03 사용자 실측: 지름 73.2 mm, 폭 23.24 mm, 차체 앞뒤 높이 같음(수평).
+     CAD 는 Ø75·축 z -0.0655 라 축이 5.4 mm 높아 Isaac 에서 차체가 뒤로 0.76° 기울었다.
+     -> 바퀴 관절 z = steer 축(지면 0.1075) 에서 지면 + 반지름 0.0366 까지 = -0.0709. visual 메시(Ø75)는 그대로라 0.9 mm 바닥에 묻혀 그려진다. -->
+<xacro:property name="caster_wheel_r" value="0.0366" />
+<xacro:property name="caster_wheel_w" value="0.02324" />
+<xacro:property name="caster_wheel_z" value="-0.0709" />
 <!-- steer 링크 기준 wheel 조인트의 y. round()는 부동소수점 꼬리를 자른다. -->
 <xacro:property name="caster_wheel_dy" value="${round(caster_y - caster_steer_y, 6)}" />
 
@@ -259,17 +267,19 @@
     </geometry>
     <material name="silver"/>
   </visual>
+  <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
-    <origin xyz="-0.154 ${-wheel_y} 0.084" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/left_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="0.065" length="0.03008"/>
     </geometry>
   </collision>
 </link>
 
 <link name="right_wheel_1">
   <inertial>
-    <origin xyz="-0.00046568184733652984 -0.03568765550201608 0.0009570426748952837" rpy="0 0 0"/>
+    <!-- 12-03 왼쪽(0, +0.0367, 0)과 대칭으로. CAD 값(-0.00047, -0.0357, +0.00096)은 Isaac 직진 10 m 에 옆 25 cm 휨을 만들었다 -->
+    <origin xyz="0 -0.03668765550201605 0" rpy="0 0 0"/>
     <mass value="${wheel_mass}"/>
     <inertia ixx="${0.000634 * wheel_inertia_scale}" iyy="${0.001025 * wheel_inertia_scale}" izz="${0.000634 * wheel_inertia_scale}" ixy="0.0" iyz="0.0" ixz="-0.0"/>
   </inertial>
@@ -280,10 +290,11 @@
     </geometry>
     <material name="silver"/>
   </visual>
+  <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
-    <origin xyz="-0.154 ${wheel_y} 0.084" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/right_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="0.065" length="0.03008"/>
     </geometry>
   </collision>
 </link>
@@ -301,10 +312,11 @@
     </geometry>
     <material name="silver"/>
   </visual>
+  <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
-    <origin xyz="0.252 ${-caster_y} 0.107" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/front_left_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="${caster_wheel_r}" length="${caster_wheel_w}"/>
     </geometry>
   </collision>
 </link>
@@ -322,10 +334,11 @@
     </geometry>
     <material name="silver"/>
   </visual>
+  <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
-    <origin xyz="0.252 ${caster_y} 0.107" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/front_right_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="${caster_wheel_r}" length="${caster_wheel_w}"/>
     </geometry>
   </collision>
 </link>
@@ -402,6 +415,8 @@
     </geometry>
     <material name="silver"/>
   </visual>
+  <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다 — 아주 작은 값을 둔다 -->
+  <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
 </link>
 
 <joint name="left_wheel_joint" type="continuous">
@@ -421,14 +436,14 @@
 </joint>
 
 <joint name="front_left_caster_wheel_joint" type="continuous">
-  <origin xyz="-0.03 ${caster_wheel_dy} -0.0655" rpy="0 0 0"/>
+  <origin xyz="-0.03 ${caster_wheel_dy} ${caster_wheel_z}" rpy="0 0 0"/>
   <parent link="front_left_caster_steer_1"/>
   <child link="front_left_caster_wheel_1"/>
   <axis xyz="0.0 -1.0 0.0"/>
 </joint>
 
 <joint name="front_right_caster_wheel_joint" type="continuous">
-  <origin xyz="-0.03 ${-caster_wheel_dy} -0.0655" rpy="0 0 0"/>
+  <origin xyz="-0.03 ${-caster_wheel_dy} ${caster_wheel_z}" rpy="0 0 0"/>
   <parent link="front_right_caster_steer_1"/>
   <child link="front_right_caster_wheel_1"/>
   <axis xyz="0.0 -1.0 0.0"/>
@@ -480,6 +495,8 @@
     </geometry>
     <material name="silver"/>
   </visual>
+  <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(12-02 Isaac 6.0.1 검증) — 아주 작은 값을 둔다 -->
+  <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
 </xacro:macro>
 
 <link name="usonic_front_left">
