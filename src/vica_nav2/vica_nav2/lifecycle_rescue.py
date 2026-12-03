@@ -19,6 +19,7 @@ Nav2 기동 중단으로 보고 한 번 다시 띄운다.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from typing import Optional
@@ -97,10 +98,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             log.error(f"{FAIL_MARK}: {args.node} 가 {args.deadline:.0f} s 안에 active 가 안 됨"
                       f"(마지막 상태 {prev or '못 읽음'})")
     finally:
-        node.destroy_node()
-        rclpy.shutdown()
-    return rc
+        # destroy_node·rclpy.shutdown 은 쓰지 않는다 — 12-03 20:31 실기에서 판정·로그를 다 마친 뒤
+        # DDS 정리에서 futex 대기로 2분 넘게 안 끝났다(47 MB 가 Nav2 가 내려갈 때까지 남음).
+        # 할 일은 끝났으니 출력만 비우고 바로 나간다.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(rc)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
