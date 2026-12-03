@@ -453,7 +453,12 @@ controller_server:
       desired_linear_vel: 0.7
       lookahead_time: 2.5                # RPP 값 — run36 직진 최고
       min_lookahead_dist: 0.6            # run39
-      max_lookahead_dist: 1.2            # run36: 레일 노드 1 m 를 건너뛴다
+      # [2026-11-24] 1.2 -> 1.75. 1.2 는 run36(순항 0.44 m/s → 조준 1.10 m, 레일 노드 1 m 건너뛰기) 때 값.
+      # 0.7 m/s 에선 2.5 s × 0.7 = 1.75 가 1.2 로 잘려 방향 이득 2v/L 이 0.80 -> 1.15(+44 %).
+      # 11-23 개루프 사인: 구동부가 0.45 Hz 를 1.9배·66° 늦게 따라가 그 이득에서 직진 좌우 흔들림 0.45 Hz.
+      # 1.75 = run36 이득 복원(노드 1 m 보다 긺은 그대로). 0.48 m/s 아래(코너)는 안 바뀜. 되돌리기: 1.2.
+      # 11-24 실기(map_1102 직선 5구간 vs 11-02 12구간): 흔들림 8.1° -> 4.0°(-51 %, p 0.007) → 유지.
+      max_lookahead_dist: 1.75
       transform_tolerance: 0.2
       max_angular_vel: 0.5               # smoother max_velocity[2] 와 같음
       max_angular_accel: 1.2             # RPP 값

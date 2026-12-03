@@ -545,3 +545,208 @@ TEST(Undock, ResumeReportsPhaseAndRemaining)
   EXPECT_EQ(more.phase(), vd::UndockPhase::kTurn);
 }
 
+
+// 11-24: 켤 때 확인·초기 위치를 받은 뒤 다시 확인이 같이 쓰는 '도크 안·근처·밖' 판정(범퍼 0.151 m, 도착 14 cm, 해제 85 cm)
+TEST(DockPlace, DockedNearAway)
+{
+  const double bx = 0.151;
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
+  EXPECT_EQ(vd::dock_place({bx + 0.19, 0.049, vd::rad(4.9)}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
+  // 방향 5.0° 는 도킹 성공 기준(ok_th_deg 5°, 이하)과 같이 도크 안
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, vd::rad(5.0)}, bx, 14.0, 85.0), vd::DockPlace::kDocked);
+  // 도크 안 거리지만 좌우 6 cm·방향 6° 어긋남 — 도크 안이 아니라 근처
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.06, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
+  EXPECT_EQ(vd::dock_place({bx + 0.14, 0.0, vd::rad(6.0)}, bx, 14.0, 85.0), vd::DockPlace::kNear);
+  EXPECT_EQ(vd::dock_place({bx + 0.50, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
+  // 11-24 실기: 위치 저장이 잰 범퍼→꼭짓점 93.6 cm — 도크 밖
+  EXPECT_EQ(vd::dock_place({bx + 0.936, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kAway);
+  // 경계(85 cm)는 '안'이 아니다 — 부동소수점으로 딱 85 cm 는 84.99… 가 되므로 0.5 cm 넘겨 본다
+  EXPECT_EQ(vd::dock_place({bx + 0.855, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kAway);
+  EXPECT_EQ(vd::dock_place({bx + 0.845, 0.0, 0.0}, bx, 14.0, 85.0), vd::DockPlace::kNear);
+}
+
+TEST(DockPlace, RecheckFlags)
+{
+  const double T = 14.0, U = 85.0;
+  const vd::DockFlags docked{true, true, false}, near{false, true, false}, pending_turn{false, false, true},
+  none{};
+  auto stable = [](vd::DockPlace p, int scans = 20) {
+      vd::RecheckSeen s;
+      s.stable = p;
+      s.nearest_apex_m = 0.5;
+      s.scans = scans;
+      return s;
+    };
+  auto shaky = [](double apex, int scans = 20) {
+      vd::RecheckSeen s;
+      s.nearest_apex_m = apex;
+      s.scans = scans;
+      return s;
+    };
+  auto unseen = [](int scans = 20) {
+      vd::RecheckSeen s;
+      s.scans = scans;
+      return s;
+    };
+  auto is = [](const std::optional<vd::DockFlags> & f, bool d, bool n, bool p) {
+      return f && f->docked == d && f->near == n && f->pending == p;
+    };
+  // 안정되게 봤으면 본 대로 — 나오다 멈춤은 지운다. 스캔 수와 무관
+  EXPECT_TRUE(is(vd::recheck_flags(stable(vd::DockPlace::kDocked, 5), none, std::nullopt, T, U), true, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(stable(vd::DockPlace::kNear), pending_turn, std::nullopt, T, U), false, true, false));
+  // 11-24 실기 장면 1: 낡은 '도크 안' + 93.6 cm 에서 봄 → 모두 지움
+  EXPECT_TRUE(is(vd::recheck_flags(stable(vd::DockPlace::kAway), docked, std::nullopt, T, U), false, false, false));
+
+  // 스캔이 덜 왔다(라이다 꺼짐) — 판단하지 않는다
+  EXPECT_FALSE(vd::recheck_flags(unseen(9), docked, 3.0, T, U).has_value());
+
+  // 흔들려 봄(11-24 검토 ④): 도크 안 거리면 근처(도크 안이었으면 도크 안), 85 cm 안이면 근처, 그 밖이면 못 본 것과 같다
+  // 도크 안 거리에서 흔들렸는데 '도크 밖'·'나오다 멈춤(회전)'을 남기면 도크 안에서 회전한다(재검토 N1)
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.15), none, std::nullopt, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.15), pending_turn, std::nullopt, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.15), docked, std::nullopt, T, U), true, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.60), docked, std::nullopt, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(shaky(0.95), docked, 3.0, T, U), false, false, false));
+
+  // 못 봄(11-24 검토 ③): 도크 안·나오다 멈춤은 지우되, 근처는 V자만으로 내리지 않는다
+  // 11-24 장면 2: 회전 중 나오다 멈춤(근처 아님) → 보통 상태
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), pending_turn, 0.9, T, U), false, false, false));
+  // 낡은 '도크 안' + 도크를 등지고 가까이 놓임 → 근처로 남김(도크 앞 회전 막음)
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 1.2, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, std::nullopt, T, U), false, true, false));   // 거리 모름
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), near, std::nullopt, T, U), false, true, false));
+  // 사람이 잡은 초기 위치가 꼭짓점에서 2.0 m(미션 DOCK_FAR_M) 넘게 떨어졌으면 근처도 내린다
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 1.9, T, U), false, true, false));
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), docked, 2.1, T, U), false, false, false));
+  EXPECT_TRUE(is(vd::recheck_flags(unseen(), near, 2.4, T, U), false, false, false));
+}
+
+// 11-24 실기: 후진 중 V자 검출 한 장이 튀자(37.6 → 183.8 cm) 그것만 믿고 후진이 끝났다. 튄 한 장은 버리고 끝까지 물러나야 한다.
+TEST(Undock, IgnoresOneSpuriousFarDetectionWhileBacking)
+{
+  vd::UndockController c;
+  Sim sim{{0.151 + 0.14, 0.0, 0.0}};
+  sim.tau = 0.20;
+  c.start(0.0);
+  const auto segs = dock_segments(true);
+  double t = 0.0, next_scan = 0.0, next_tick = 0.05, next_gyro = 0.0;
+  double next_us[4] = {0.0, 0.1, 0.25, 0.35};
+  vd::Cmd cmd;
+  unsigned seed = 21;
+  bool injected = false;
+  double back_end_x = -1.0;
+  while (t < 130.0 && !c.finished()) {
+    if (t >= next_scan) {
+      if (!injected && sim.r.x > 0.151 + 0.35) {
+        // 범퍼→꼭짓점 35 cm 쯤에서 1.2 m 자리(축 위)로 보이는 검출 한 장
+        c.on_scan(t, synth_scan({1.2, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);
+        injected = true;
+      } else {
+        c.on_scan(t, synth_scan(sim.r, segs, seed++), kAmin, kInc, 0.15);
+      }
+      next_scan += 1.0 / 12.1;
+    }
+    if (t >= next_gyro) {
+      c.on_gyro(t, sim.w);
+      next_gyro += 0.02;
+    }
+    for (int i = 0; i < 4; ++i) {
+      if (t >= next_us[i]) {
+        c.on_ultrasonic(i, t, 0.80, 0.80);
+        next_us[i] += 0.5;
+      }
+    }
+    if (t >= next_tick) {
+      cmd = c.on_timer(t);
+      if (back_end_x < 0 && c.phase() == vd::UndockPhase::kSettleBack) {
+        back_end_x = sim.r.x;
+      }
+      next_tick += 0.05;
+    }
+    sim.step(cmd, 0.01);
+    t += 0.01;
+  }
+  ASSERT_TRUE(injected);
+  ASSERT_EQ(c.phase(), vd::UndockPhase::kDone) << c.result().why;
+  EXPECT_GE(c.rejected(), 1);
+  EXPECT_NEAR(back_end_x - 0.151, 0.85, 0.04);          // 튄 값이 아니라 실제로 85 cm 에서 후진 끝
+  EXPECT_NEAR(c.result().back_cm, 85.0 - 14.0, 3.0);
+}
+
+// 처음 받은 값이 틀렸거나 도크가 정말 옮겨져 값이 계속 다르면, 5번 연속 같은 값으로 다시 잡는다(영영 못 보는 일이 없게).
+TEST(Undock, ReanchorsWhenNewValueRepeats)
+{
+  vd::UndockController c;
+  c.start(0.0);
+  const auto segs = dock_segments(true);
+  double t = 0.0;
+  unsigned seed = 31;
+  c.on_scan(t, synth_scan({0.151 + 0.14, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);
+  ASSERT_TRUE(c.last_x().has_value());
+  EXPECT_NEAR(*c.last_x() - 0.151, 0.14, 0.02);
+  for (int k = 0; k < 4; ++k) {   // 0.5 m 자리 네 장 — 아직 버린다
+    t += 0.01;
+    c.on_scan(t, synth_scan({0.151 + 0.50, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);
+  }
+  EXPECT_NEAR(*c.last_x() - 0.151, 0.14, 0.02);
+  t += 0.01;
+  c.on_scan(t, synth_scan({0.151 + 0.50, 0.0, 0.0}, segs, seed++), kAmin, kInc, 0.15);   // 다섯 번째
+  EXPECT_NEAR(*c.last_x() - 0.151, 0.50, 0.02);
+  EXPECT_EQ(c.rejected(), 4);
+}
+
+namespace
+{
+// 회전 단계에서만 뒤·옆 초음파 값을 바꿔 끝까지 돌린다(후진 중은 비어 있음)
+vd::UndockController run_turn_with_us(double rear_in_turn, double side_in_turn)
+{
+  vd::UndockController c;
+  Sim sim{{0.151 + 0.14, 0.0, 0.0}};
+  sim.tau = 0.20;
+  c.start(0.0);
+  const auto segs = dock_segments(true);
+  double t = 0.0, next_scan = 0.0, next_tick = 0.05, next_gyro = 0.0;
+  double next_us[4] = {0.0, 0.1, 0.25, 0.35};
+  vd::Cmd cmd;
+  unsigned seed = 41;
+  while (t < 80.0 && !c.finished()) {
+    if (t >= next_scan) {
+      c.on_scan(t, synth_scan(sim.r, segs, seed++), kAmin, kInc, 0.15);
+      next_scan += 1.0 / 12.1;
+    }
+    if (t >= next_gyro) {
+      c.on_gyro(t, sim.w);
+      next_gyro += 0.02;
+    }
+    const bool turning = c.phase() == vd::UndockPhase::kTurn;
+    for (int i = 0; i < 4; ++i) {
+      if (t >= next_us[i]) {
+        const bool rear = i == vd::kRearRight || i == vd::kRearLeft;
+        c.on_ultrasonic(i, t, turning ? (rear ? rear_in_turn : side_in_turn) : 0.80, 0.80);
+        next_us[i] += 0.5;
+      }
+    }
+    if (t >= next_tick) {
+      cmd = c.on_timer(t);
+      next_tick += 0.05;
+    }
+    sim.step(cmd, 0.01);
+    t += 0.01;
+  }
+  return c;
+}
+}  // namespace
+
+// 12-03 사용자: 회전 중 멈춤 거리 뒤 0.20 m · 뒷바퀴 옆 0.10 m(전에는 넷 다 0.25 m)
+TEST(Undock, TurnStopsAtRear20cmAndSide10cm)
+{
+  const auto pass = run_turn_with_us(0.22, 0.12);   // 11-24 실기 0.21~0.22 m 에서 멈췄던 값 — 이제는 끝까지 돈다
+  ASSERT_EQ(pass.phase(), vd::UndockPhase::kDone) << pass.result().why;
+  EXPECT_NEAR(pass.result().turned_deg, 180.0, 6.0);
+  const auto rear = run_turn_with_us(0.18, 0.80);
+  EXPECT_EQ(rear.result().fail, vd::Fail::kBlocked);
+  EXPECT_NE(rear.result().why.find("뒤 초음파"), std::string::npos) << rear.result().why;
+  const auto side = run_turn_with_us(0.80, 0.08);
+  EXPECT_EQ(side.result().fail, vd::Fail::kBlocked);
+  EXPECT_NE(side.result().why.find("옆 초음파"), std::string::npos) << side.result().why;
+}

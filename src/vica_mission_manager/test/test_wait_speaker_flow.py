@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from vica_mission_manager.mission_logic import (
-    Haptic, IntentData, MSG_FINISH, MSG_HANDLE_HINT, MSG_WAIT_LOCATE, MSG_WAIT_NEED_ASK, NavStatus, Say, State,
+    Haptic, IntentData, MSG_FINISH, MSG_HANDLE_HINT, MSG_SPK_IDENTITY, MSG_WAIT_LOCATE, MSG_WAIT_NEED_ASK, NavStatus,
+    Say, State, josa_euro,
 )
 from test_wait_spot import BOUNDS, _dest, arrive, released
 
 IN_USE = "지금은 대기중입니다. 사용자님을 기다리고 있어요"
 REASK = "확인을 위해 한 번 더 말씀해 주세요"
-IDENTITY = "아까 화장실 입구에 가자고 하신 사용자님이신가요?"
+IDENTITY = "아까 화장실 입구로 가자고 하신 사용자님이 맞으신가요?"
 REJECT = "죄송합니다. 다른 분을 안내 중이라 지금은 이용하실 수 없어요."
 
 
@@ -101,6 +102,14 @@ def test_identity_question_uses_destination_name():
     assert said(voice(logic, it("cancel", "fail", joined=0.3), 24.0)) == [IDENTITY]
 
 
+def test_identity_question_particle_follows_the_name():
+    # 2026-11-25 사용자 문구 — 받침 있는 이름은 "으로", 없거나 ㄹ 받침이면 "로".
+    for name, want in (("사회복지창구", "아까 사회복지창구로 가자고 하신 사용자님이 맞으신가요?"),
+                       ("식당", "아까 식당으로 가자고 하신 사용자님이 맞으신가요?"),
+                       ("남자화장실", "아까 남자화장실로 가자고 하신 사용자님이 맞으신가요?")):
+        assert MSG_SPK_IDENTITY.format(dest=name, josa=josa_euro(name)) == want
+
+
 def test_identity_affirm_departs_with_note():
     logic = waiting()
     grip(logic, 19.5)
@@ -158,3 +167,56 @@ def test_voice_mode_off_closes_open_stage():
     voice(logic, it("cancel", ""), 20.0)                    # 본인 질문 중
     logic.set_speaker_mode("off")
     assert logic._spk_gate.stored is None
+
+
+# --- 고르기 질문으로 이어지는 이동 요청("나 배아파")도 확인한다(2026-11-25 사용자) -------------------------------------
+
+CHOICE = "여자화장실과 남자화장실 중 어디로 갈까요?"
+
+
+def choice(verdict="", joined=-1.0):
+    return IntentData(intent="clarify", matched_destination_id="", need_confirm=False, safety_flag="normal",
+                      speaker_verdict=verdict, speaker_joined=joined,
+                      ask_text=CHOICE, ask_kind="choice", ask_option_ids=("d1", "d2"))
+
+
+def asked(actions):
+    return [(a.text, a.kind) for a in actions if isinstance(a, Say) and a.expects_reply]
+
+
+def test_choice_request_pass_asks_the_choice_and_its_answer_is_not_judged_again():
+    logic = waiting()
+    assert asked(voice(logic, choice("pass"), 20.0)) == [(CHOICE, "choice")]
+    acts = voice(logic, it("navigate", "fail", need_confirm=True), 26.0)     # "남자화장실" — 짧아서 점수가 낮다
+    assert logic.state == State.CONFIRMING and REASK not in said(acts)
+
+
+def test_choice_request_fail_reasks_before_the_choice():
+    logic = waiting()
+    assert said(voice(logic, choice("fail"), 20.0)) == [REASK]             # 고르기 질문은 아직 말하지 않는다
+    assert asked(voice(logic, choice("fail", joined=0.61), 24.0)) == [(CHOICE, "choice")]
+    voice(logic, it("navigate", "fail", need_confirm=True), 30.0)
+    assert logic.state == State.CONFIRMING
+
+
+def test_choice_request_fail_twice_identity_then_yes_asks_the_stored_choice():
+    logic = waiting()
+    voice(logic, choice("fail"), 20.0)
+    assert said(voice(logic, choice("fail", joined=0.3), 24.0)) == [IDENTITY]
+    acts = voice(logic, it("affirm"), 28.0)
+    assert asked(acts) == [(CHOICE, "choice")] and "[본인질문] 출발" in logic.voice_note
+    voice(logic, it("navigate", "fail", need_confirm=True), 34.0)
+    assert logic.state == State.CONFIRMING
+
+
+def test_choice_request_identity_no_rejects():
+    logic = waiting()
+    assert said(voice(logic, choice(""), 20.0)) == [IDENTITY]              # 판정 없음 → 바로 본인 질문
+    assert said(voice(logic, it("deny"), 23.0)) == [REJECT]
+    assert said(voice(logic, it("navigate", "fail", need_confirm=True), 26.0)) == [REASK]
+    assert logic.state == State.WAITING
+
+
+def test_choice_request_with_gate_off_is_unchanged():
+    logic = waiting(gate=False)
+    assert asked(voice(logic, choice("fail"), 20.0)) == [(CHOICE, "choice")]

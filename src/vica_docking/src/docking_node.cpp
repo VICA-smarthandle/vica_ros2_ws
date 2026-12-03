@@ -1,9 +1,11 @@
 // vica_docking_node — 라이다 V자 인식으로 전진 도킹·해제, 도크 위치 저장, 도크에서 켜질 때 AMCL 초기 위치.
 //
-// 평소에는 아무 토픽도 받지 않는다. 일을 시킬 때만 필요한 토픽을 구독하고, 끝나면 모두 해제한다.
+// 평소에는 /initialpose 하나만 받는다(11-24: 사람이 초기 위치를 잡으면 도크 상태를 라이다로 다시 본다).
+// 일을 시킬 때만 필요한 토픽을 구독하고, 끝나면 모두 해제한다.
 //   도킹      /scan · /estop_state · /cmd_vel_req(다른 발행자 감시)
 //   해제      위 + /imu/base_link · 뒤·옆뒤 초음파 4개(/ultrasonic/dock_*)
 //   위치 저장 /scan · /amcl_pose
+//   다시 확인 /scan(최대 recheck_s 초, 움직이지 않음)
 // 주행 명령은 /cmd_vel_req 로만 낸다(Safety 를 거친다). 앱은 미션을 거쳐 start·undock·cancel 을 부른다.
 //
 // 서비스(std_srvs/Trigger, 응답 message 는 JSON 또는 사유)
@@ -14,6 +16,7 @@
 //   /vica/dock/get       저장된 도크 위치(JSON)
 //   /vica/dock/delete    도크 위치 지우기
 // 상태  /vica/dock/state   std_msgs/String JSON, transient_local(바뀔 때만 발행)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -22,6 +25,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -43,6 +47,7 @@
 
 #include "vica_docking/approach.hpp"
 #include "vica_docking/dock_spot.hpp"
+#include "vica_docking/scan_zones.hpp"
 #include "vica_docking/undock.hpp"
 #include "vica_docking/v_detector.hpp"
 
@@ -112,6 +117,7 @@ public:
     }
     auto_initial_pose_ = declare_parameter<bool>("auto_initial_pose", true);
     boot_check_s_ = declare_parameter<double>("boot_check_s", 20.0);
+    recheck_s_ = declare_parameter<double>("recheck_s", 2.0);
     trace_dir_ = declare_parameter<std::string>("trace_dir", "");
 
     ap_.target_cm = declare_parameter<double>("approach.target_cm", ap_.target_cm);
@@ -157,8 +163,18 @@ public:
     mk("/vica/dock/get", &DockingNode::srv_get);
     mk("/vica/dock/delete", &DockingNode::srv_delete);
 
+    {
+      // 사람이 초기 위치를 잡으면 도크 상태를 다시 본다(11-24). 이 노드가 낸 것(도킹 뒤 AMCL 맞춤)은 뺀다.
+      auto opt = rclcpp::SubscriptionOptions();
+      opt.callback_group = main_group_;
+      opt.ignore_local_publications = true;
+      init_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+        "/initialpose", 10,
+        [this](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr m) {on_initial_pose(m);}, opt);
+    }
     RCLCPP_INFO(
-      get_logger(), "도크 위치 파일 %s (지도 %s) · 평소 구독 0개", dock_yaml_.c_str(), map_id_.c_str());
+      get_logger(), "도크 위치 파일 %s (지도 %s) · 평소 구독 1개(/initialpose)", dock_yaml_.c_str(),
+      map_id_.c_str());
     {
       std::lock_guard<std::mutex> lk(m_);
       publish_state_locked();
@@ -169,22 +185,31 @@ public:
   }
 
 private:
-  enum class Job { kNone, kBoot, kRegister, kApproach, kRetreat, kUndock };
+  // kRecheck: 사람이 초기 위치를 잡은 뒤 도크 상태를 라이다로 다시 본다(11-24). kBoot 처럼 움직이지 않고,
+  // 다른 요청이 오면 접힌다.
+  enum class Job { kNone, kBoot, kRecheck, kRegister, kApproach, kSeek, kRetreat, kUndock };
 
   static const char * job_name(Job j)
   {
     switch (j) {
       case Job::kNone: return "";
       case Job::kBoot: return "boot_check";
+      case Job::kRecheck: return "recheck";
       case Job::kRegister: return "register";
       case Job::kApproach: return "approach";
+      case Job::kSeek: return "seek";
       case Job::kRetreat: return "retreat";
       case Job::kUndock: return "undock";
     }
     return "";
   }
 
-  bool motion_job(Job j) const {return j == Job::kApproach || j == Job::kRetreat || j == Job::kUndock;}
+  bool motion_job(Job j) const
+  {
+    return j == Job::kApproach || j == Job::kSeek || j == Job::kRetreat || j == Job::kUndock;
+  }
+  // 지금 일을 접고 새 요청을 받아도 되는가(켤 때 확인·다시 확인은 보기만 한다)
+  bool yields(Job j) const {return j == Job::kNone || j == Job::kBoot || j == Job::kRecheck;}
 
   // ── 일 시작·끝 ─────────────────────────────────────────────────────────
   void start_job_locked(Job j)
@@ -193,6 +218,8 @@ private:
     job_t0_ = mono_now();
     holding_ = false;   // 앞 일의 '막혀 기다림' 표시를 넘기지 않는다
     find_streak_ = 0;
+    find_scans_ = 0;
+    find_nearest_ = std::numeric_limits<double>::infinity();
     find_det_.reset();
     finder_ = std::make_unique<vd::VDetector>();
     auto opt = rclcpp::SubscriptionOptions();
@@ -215,7 +242,7 @@ private:
           o2);
       }
     }
-    if (j == Job::kRetreat || j == Job::kUndock) {
+    if (j == Job::kRetreat || j == Job::kUndock || j == Job::kSeek) {
       if (!imu_sub_) {
         imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
           "/imu/base_link", rclcpp::SensorDataQoS(),
@@ -281,7 +308,7 @@ private:
   void srv_start(std_srvs::srv::Trigger::Response & res)
   {
     std::lock_guard<std::mutex> lk(m_);
-    if (job_ != Job::kNone && job_ != Job::kBoot) {
+    if (!yields(job_)) {
       res.success = false;
       res.message = "busy";
       return;
@@ -291,12 +318,13 @@ private:
       res.message = "already_docked";
       return;
     }
-    if (job_ == Job::kBoot) {
+    if (job_ != Job::kNone) {
       job_ = Job::kNone;
     }
     stop_pose_init_locked("moved");   // 이제 움직인다 — 켜질 때 잡던 초기 위치를 더 보내지 않는다
     cancel_req_ = false;
     attempt_ = 1;
+    seek_tried_ = false;
     begin_approach_locked();
     res.success = true;
     res.message = "accepted";
@@ -305,12 +333,12 @@ private:
   void srv_undock(std_srvs::srv::Trigger::Response & res)
   {
     std::lock_guard<std::mutex> lk(m_);
-    if (job_ != Job::kNone && job_ != Job::kBoot) {
+    if (!yields(job_)) {
       res.success = false;
       res.message = "busy";
       return;
     }
-    if (job_ == Job::kBoot) {
+    if (job_ != Job::kNone) {
       job_ = Job::kNone;
     }
     stop_pose_init_locked("moved");   // 이제 움직인다 — 켜질 때 잡던 초기 위치를 더 보내지 않는다
@@ -346,6 +374,10 @@ private:
     if (undock_) {
       undock_->abort(vd::Fail::kCanceled, "사용자가 멈춤");
     }
+    if (job_ == Job::kSeek && !seek_fail_) {
+      seek_fail_ = vd::Fail::kCanceled;
+      seek_why_ = "사용자가 멈춤";
+    }
     res.success = motion_job(job_);
     res.message = res.success ? "canceling" : "idle";
     if (res.success) {
@@ -370,7 +402,7 @@ private:
   {
     {
       std::lock_guard<std::mutex> lk(m_);
-      if (job_ != Job::kNone && job_ != Job::kBoot) {
+      if (!yields(job_)) {
         res.success = false;
         res.message = "busy";
         return;
@@ -446,7 +478,7 @@ private:
     std::lock_guard<std::mutex> lk(m_);
     res.accepted = false;
     res.visited_ok = false;
-    if (job_ != Job::kNone && job_ != Job::kBoot) {
+    if (!yields(job_)) {
       res.message = "busy";
       return;
     }
@@ -501,12 +533,20 @@ private:
     } else if ((job_ == Job::kRetreat || job_ == Job::kUndock) && undock_) {
       undock_->on_scan(now, m->ranges, m->angle_min, m->angle_increment, m->range_min);
       trace_locked(now);
-    } else if ((job_ == Job::kBoot || job_ == Job::kRegister) && finder_) {
+    } else if ((job_ == Job::kBoot || job_ == Job::kRecheck || job_ == Job::kRegister || job_ == Job::kSeek) &&
+      finder_)
+    {
+      if (job_ == Job::kSeek) {
+        seek_front_hits_ = vd::count_bumper_zone(
+          geom_, m->ranges, m->angle_min, m->angle_increment, m->range_min, std::nullopt, ap_.front_zone);
+      }
+      ++find_scans_;   // 다시 확인: V자를 못 봤을 때 '라이다는 왔다'(도크 밖)와 '안 왔다'(모름)를 가른다
       const auto det = finder_->detect(m->ranges, m->angle_min, m->angle_increment, m->range_min);
       if (!det) {
         return;
       }
       const auto p = vd::pose_in_dock(*det);
+      find_nearest_ = std::min(find_nearest_, p.x - geom_.bumper_x);   // 다시 확인: 흔들려도 본 가장 가까운 거리
       if (job_ == Job::kRegister) {   // 5번 연속은 못 맞춰도 '보이긴 했다'를 알려 주려고(11-19)
         ++reg_seen_;
         reg_last_ = det;
@@ -524,6 +564,13 @@ private:
     std::lock_guard<std::mutex> lk(m_);
     if (undock_) {
       undock_->on_gyro(mono_now(), m->angular_velocity.z);
+    }
+    if (job_ == Job::kSeek) {
+      const double now = mono_now();
+      if (seek_imu_t_ > 0.0 && now - seek_imu_t_ < 0.2) {
+        seek_yaw_ += m->angular_velocity.z * (now - seek_imu_t_);
+      }
+      seek_imu_t_ = now;
     }
   }
 
@@ -547,6 +594,10 @@ private:
     if (undock_) {
       undock_->abort(vd::Fail::kEstop, "비상정지");
     }
+    if (job_ == Job::kSeek && !seek_fail_) {
+      seek_fail_ = vd::Fail::kEstop;
+      seek_why_ = "비상정지";
+    }
   }
 
   void on_foreign_cmd(geometry_msgs::msg::Twist::ConstSharedPtr m)
@@ -560,6 +611,10 @@ private:
     }
     if (undock_) {
       undock_->abort(vd::Fail::kConflict, "다른 노드가 /cmd_vel_req 를 냄");
+    }
+    if (job_ == Job::kSeek && !seek_fail_) {
+      seek_fail_ = vd::Fail::kConflict;
+      seek_why_ = "다른 노드가 /cmd_vel_req 를 냄";
     }
   }
 
@@ -586,8 +641,12 @@ private:
     }
     if (job_ == Job::kBoot) {
       boot_tick_locked(now);
+    } else if (job_ == Job::kRecheck) {
+      recheck_tick_locked(now);
     } else if (job_ == Job::kRegister) {
       register_tick_locked(now);
+    } else if (job_ == Job::kSeek) {
+      seek_tick_locked(now);
     } else if (job_ == Job::kApproach && approach_) {
       const vd::Cmd c = approach_->on_timer(now);
       publish_cmd(c);
@@ -700,6 +759,11 @@ private:
     if (r.fail == vd::Fail::kOutOfRange && r.has_start) {
       refine_spot_locked(r.start, false);
     }
+    // 출발할 때 V자를 한 번도 못 찾았다(12-03 실기: Nav2 가 준비 위치 18 cm 뒤·9° 비스듬히 '도착'해 V자가 인식
+    // 거리 끝 — 꼭짓점 1.33 m). 저장된 도크 위치와 AMCL 로 도크 쪽을 보고 천천히 다가가며 한 번 더 찾는다.
+    if (r.fail == vd::Fail::kNotFound && !r.has_start && !seek_tried_ && !cancel_req_ && start_seek_locked()) {
+      return;
+    }
     // 가까이서 놓쳤거나 오차가 크거나 회전 여유가 없으면: 준비 위치로 물러나 한 번 더
     const bool near_fail = r.fail == vd::Fail::kLost || r.fail == vd::Fail::kMisaligned ||
       r.fail == vd::Fail::kTooClose;
@@ -723,6 +787,117 @@ private:
       near_dock_ = (lp->x - geom_.bumper_x) < up_.until_cm / 100.0;
     }   // V자를 한 번도 못 봤으면 전 값을 둔다 — 사람이 가렸을 수 있다(도크 앞인데 내리면 Nav2 가 그 자리에서 돈다)
     fail_locked(r.fail, r.why);
+  }
+
+
+  // ── 다가가며 찾기(12-03 사용자) ─────────────────────────────────────────
+  // 출발할 때 V자를 못 찾으면(not_found) 한 번만: AMCL 로 도크 쪽을 향해 제자리에서 돌고(자이로로 잼), 5 cm/s 로
+  // 최대 30 cm 다가가며 찾는다. V자를 3번 연속 같은 자리로 보면 원래 들어가기(approach)로 넘어간다.
+  // 범퍼→꼭짓점 0.90 m 보다 가까이는 가지 않는다(AMCL 기준). 꼭짓점까지 몸 중심 1.0 m 보다 가까우면 돌지 않는다
+  // (회전 여유: 손잡이 끝 반경 0.67 m + V자 팔). 앞 30 cm 에 물체가 있으면 멈추고 실패.
+  static constexpr double kSeekMinCenterM = 1.0;
+  static constexpr double kSeekMaxCenterM = 2.6;
+  static constexpr double kSeekKeepBumperM = 0.90;
+  static constexpr double kSeekMaxFwdM = 0.30;
+  static constexpr double kSeekV = 0.05;
+
+  bool start_seek_locked()
+  {
+    const auto spot = vd::read_dock_spot(dock_yaml_);
+    if (!spot || spot->map_id != map_id_) {
+      return false;
+    }
+    seek_tried_ = true;
+    seek_apex_ = {spot->apex_x, spot->apex_y, spot->fwd_yaw};
+    seek_phase_ = SeekPhase::kWaitAmcl;
+    seek_fail_.reset();
+    seek_why_.clear();
+    seek_yaw_ = 0.0;
+    seek_imu_t_ = 0.0;
+    seek_front_hits_ = 0;
+    approach_.reset();
+    amcl_.reset();
+    amcl_sub_.reset();
+    ensure_amcl_sub_locked();
+    RCLCPP_INFO(get_logger(), "출발할 때 V자를 못 찾음 — 도크 쪽으로 돌아 천천히 다가가며 찾는다");
+    start_job_locked(Job::kSeek);
+    phase_ = "SEEK";
+    publish_state_locked();
+    return true;
+  }
+
+  void seek_end_locked(vd::Fail f, const std::string & why)
+  {
+    cmd_pub_->publish(geometry_msgs::msg::Twist());
+    fail_locked(f, why);
+  }
+
+  void seek_tick_locked(double now)
+  {
+    if (seek_fail_) {
+      seek_end_locked(*seek_fail_, seek_why_);
+      return;
+    }
+    if (find_streak_ >= 3 && find_det_) {
+      cmd_pub_->publish(geometry_msgs::msg::Twist());
+      RCLCPP_INFO(
+        get_logger(), "다가가며 찾기: V자를 찾음(범퍼→꼭짓점 %.1f cm) — 들어가기를 다시 시작",
+        (find_pose_.x - geom_.bumper_x) * 100.0);
+      begin_approach_locked();
+      return;
+    }
+    if (now - job_t0_ > 20.0) {
+      seek_end_locked(vd::Fail::kNotFound, "다가가며 찾기 시간 초과");
+      return;
+    }
+    vd::Cmd c;
+    if (seek_phase_ == SeekPhase::kWaitAmcl) {
+      if (!amcl_) {
+        if (now - job_t0_ > 1.5) {
+          seek_end_locked(vd::Fail::kNotFound, "V자를 못 찾았고 로봇 위치(AMCL)도 없음");
+        }
+        return;
+      }
+      const double dx = seek_apex_.x - amcl_->x;
+      const double dy = seek_apex_.y - amcl_->y;
+      const double d = std::hypot(dx, dy);
+      if (d < kSeekMinCenterM || d > kSeekMaxCenterM) {
+        seek_end_locked(
+          vd::Fail::kNotFound, "V자를 못 찾음(도크까지 " + fmt("%.2f", d) + " m — 다가가며 찾는 범위 밖)");
+        return;
+      }
+      seek_turn_ = vd::wrap_angle(std::atan2(dy, dx) - amcl_->yaw);
+      seek_fwd_m_ = std::clamp(d - geom_.bumper_x - kSeekKeepBumperM, 0.0, kSeekMaxFwdM);
+      RCLCPP_INFO(
+        get_logger(), "다가가며 찾기: 도크까지 %.2f m · 돌 각 %+.1f° · 앞으로 최대 %.0f cm", d,
+        vd::deg(seek_turn_), seek_fwd_m_ * 100.0);
+      seek_phase_ = SeekPhase::kTurn;
+      seek_yaw_ = 0.0;
+      return;
+    }
+    if (seek_phase_ == SeekPhase::kTurn) {
+      const bool gyro_ok = seek_imu_t_ > 0.0 && now - seek_imu_t_ < 0.3;
+      const double rem = seek_turn_ - seek_yaw_;
+      if (std::abs(rem) < vd::rad(3.0)) {
+        seek_phase_ = SeekPhase::kFwd;
+        seek_fwd_t0_ = now;
+      } else if (gyro_ok) {
+        c.w = (rem > 0 ? 1.0 : -1.0) * (std::abs(rem) > vd::rad(10.0) ? 0.25 : 0.10);
+      }
+    } else if (seek_phase_ == SeekPhase::kFwd) {
+      if (seek_front_hits_ >= 3) {
+        seek_end_locked(vd::Fail::kObstacle, "다가가며 찾는 중 앞 30 cm 안에 물체");
+        return;
+      }
+      const double went = (now - seek_fwd_t0_) * kSeekV;
+      if (went < seek_fwd_m_) {
+        c.v = kSeekV;
+      } else if (now - seek_fwd_t0_ - seek_fwd_m_ / kSeekV > 1.0) {
+        seek_end_locked(vd::Fail::kNotFound, "도크 쪽으로 다가가도 V자를 못 찾음");
+        return;
+      }
+    }
+    publish_cmd(c);
   }
 
   void retreat_done_locked()
@@ -759,10 +934,18 @@ private:
       undock_pending_ = false;
       last_result_ = "success";
       RCLCPP_INFO(
-        get_logger(), "해제 끝: 후진 %.1f cm(넘침 %.1f) 회전 %.1f°", r.back_cm, r.back_overshoot_cm,
-        r.turned_deg);
+        get_logger(), "해제 끝: 후진 %.1f cm(넘침 %.1f) 회전 %.1f° · 버린 V자 검출 %d 장", r.back_cm,
+        r.back_overshoot_cm, r.turned_deg, undock_->rejected());
       end_job_locked();
       return;
+    }
+    // 멈춘 자리를 남긴다 — 11-24 실기에서 후진이 어디서 끝났는지 로그로는 알 수 없었다
+    {
+      const auto lx = undock_->last_x();
+      RCLCPP_INFO(
+        get_logger(), "나오기 멈춘 자리: 단계 %s · 시작 범퍼→꼭짓점 %.1f cm · 마지막 %s · 버린 V자 검출 %d 장",
+        vd::phase_name(undock_->abort_phase()), (r.start_x - geom_.bumper_x) * 100.0,
+        lx ? fmt("%.1f cm", (*lx - geom_.bumper_x) * 100.0).c_str() : "못 봄", undock_->rejected());
     }
     // 움직이기 시작한 뒤 멈췄다(중지·비상정지·막힘 등) — '도크에서 나오기'를 다시 누르면 이어서 한다(11-19 사용자)
     const auto ph = undock_->abort_phase();
@@ -890,27 +1073,127 @@ private:
     if (find_streak_ >= 5 && find_det_) {
       const auto p = find_pose_;
       const double bumper_apex = p.x - geom_.bumper_x;
-      if (bumper_apex <= ap_.target_cm / 100.0 + 0.05 && std::abs(p.y) < 0.05 &&
-        std::abs(p.th) < vd::rad(5.0))
-      {
+      const auto place = vd::dock_place(p, geom_.bumper_x, ap_.target_cm, up_.until_cm);
+      if (place == vd::DockPlace::kDocked) {
         docked_ = true;
         near_dock_ = true;
         RCLCPP_INFO(
           get_logger(), "켜질 때 도크 안: 범퍼→꼭짓점 %.1f cm 좌우 %+.1f cm", bumper_apex * 100.0,
           p.y * 100.0);
-        begin_pose_init_locked(PoseInit::kForce, p);
+        if (boot_user_pose_) {
+          RCLCPP_INFO(get_logger(), "사람이 초기 위치를 잡아 AMCL 을 도크 위치로 잡지 않음");
+        } else {
+          begin_pose_init_locked(PoseInit::kForce, p);
+        }
       } else {
-        near_dock_ = bumper_apex < up_.until_cm / 100.0;
+        near_dock_ = place == vd::DockPlace::kNear;
       }
       job_ = Job::kNone;
+      boot_user_pose_ = false;
       release_subs_locked();
       publish_state_locked();
       return;
     }
     if (now - job_t0_ > boot_check_s_) {
       job_ = Job::kNone;
+      boot_user_pose_ = false;
       release_subs_locked();
       publish_state_locked();
+    }
+  }
+
+  // ── 초기 위치를 받은 뒤: 도크 상태를 라이다로 다시 본다(11-24 사용자) ──────────
+  // 도크 안·근처·나오다 멈춤은 일이 끝날 때만 정한다 — 그 뒤 로봇을 옮기면 낡는다. 11-24 실기: 나오기가 후진 전에
+  // 멈춘 뒤(no_motion) 로봇을 옮겨 위치 저장이 범퍼→꼭짓점 93.6 cm 를 쟀는데도 '도크 안'이 남아, 초기 위치를
+  // 잡은 뒤에도 도킹이 already_docked 로 거절됐다. 사람이 위치를 다시 잡았으면 로봇을 옮겼을 수 있으니 다시 본다.
+  // AMCL 이 아니라 V자를 직접 본다 — 도크 근처에서 AMCL 은 틀린 적이 있다(11-19, 같은 도크 두 값이 48.8 cm 차이).
+  // AMCL 초기 위치는 잡지 않는다(사람이 방금 잡았다).
+  void recheck_tick_locked(double now)
+  {
+    vd::RecheckSeen seen;
+    seen.scans = find_scans_;
+    if (find_streak_ >= 5 && find_det_) {
+      seen.stable = vd::dock_place(find_pose_, geom_.bumper_x, ap_.target_cm, up_.until_cm);
+    } else if (now - job_t0_ < recheck_s_) {
+      return;   // 더 본다
+    }
+    if (find_det_) {
+      seen.nearest_apex_m = seen.stable ? find_pose_.x - geom_.bumper_x : find_nearest_;
+    }
+    // 사람이 잡은 초기 위치 → 꼭짓점 거리(지도). V자를 못 봤을 때 '근처'를 내릴지에만 쓴다. 지도에서 대충 지정하고
+    // 아직 라이다로 못 고친 도크 위치(map_pick, 미확인)는 믿지 않는다(11-24 재검토).
+    std::optional<double> user_dist;
+    if (user_pose_) {
+      const auto spot = vd::read_dock_spot(dock_yaml_);
+      if (spot && spot->map_id == map_id_ && !(spot->source == "map_pick" && !spot->visited_ok)) {
+        user_dist = std::hypot(user_pose_->x - spot->apex_x, user_pose_->y - spot->apex_y);
+      }
+    }
+    const vd::DockFlags prev{docked_, near_dock_, undock_pending_};
+    const auto before = dock_label(docked_, near_dock_, undock_pending_);
+    const auto f = vd::recheck_flags(seen, prev, user_dist, ap_.target_cm, up_.until_cm);
+    const std::string what = seen.stable ? fmt("범퍼→꼭짓점 %.1f cm", *seen.nearest_apex_m * 100.0) :
+      seen.nearest_apex_m ? fmt("V자가 흔들림, 가장 가까이 %.1f cm", *seen.nearest_apex_m * 100.0) :
+      "V자 안 보임, 스캔 " + std::to_string(find_scans_) + " 장";
+    const std::string where = user_dist ? fmt(" · 초기 위치→꼭짓점 %.2f m", *user_dist) : std::string();
+    if (!f) {
+      RCLCPP_WARN(
+        get_logger(), "도크 상태 다시 확인: 판단 못 함 — %s 그대로(%s%s)", before, what.c_str(), where.c_str());
+    } else {
+      docked_ = f->docked;
+      near_dock_ = f->near;
+      undock_pending_ = f->pending;
+      if (!undock_pending_) {
+        pending_turn_only_ = false;
+      }
+      RCLCPP_INFO(
+        get_logger(), "도크 상태 다시 확인: %s → %s(%s%s)", before,
+        dock_label(docked_, near_dock_, undock_pending_), what.c_str(), where.c_str());
+    }
+    job_ = Job::kNone;
+    release_subs_locked();
+    publish_state_locked();
+  }
+
+  static const char * dock_label(bool docked, bool near, bool pending)
+  {
+    if (docked) {
+      return "도크 안";
+    }
+    if (pending) {
+      return "나오다 멈춤";
+    }
+    return near ? "도크 근처" : "도크 밖";
+  }
+
+  // 사람이 초기 위치를 잡았다(앱 위치 확정·rviz). 이 노드가 낸 /initialpose 는 구독 옵션으로 빠진다.
+  void on_initial_pose(geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr m)
+  {
+    std::lock_guard<std::mutex> lk(m_);
+    if (m->header.frame_id.empty() || m->header.frame_id == "map") {
+      user_pose_ = vd::Pose2{m->pose.pose.position.x, m->pose.pose.position.y, quat_yaw(m->pose.pose.orientation)};
+    } else {
+      user_pose_.reset();
+    }
+    const bool was_init = pose_init_ != PoseInit::kNone;
+    stop_pose_init_locked("user");   // 사람이 잡은 값을 도크 자리로 되돌리지 않는다
+    if (job_ == Job::kBoot) {
+      // 켤 때 확인은 라이다가 늦게 떠도 20 s 까지 찾는다 — 2 s 다시 확인으로 바꾸면 도크 안인 로봇을 못 보고 끝날 수 있다
+      // (11-24 검토). 그대로 두고, 끝날 때 AMCL 을 도크 위치로 잡지만 않는다.
+      boot_user_pose_ = true;
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — 켤 때 확인 중이라 그대로 둔다(AMCL 은 사람 값)");
+    } else if (!yields(job_)) {
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — %s 중이라 다시 확인하지 않는다(끝날 때 정해진다)", job_name(job_));
+    } else if (tail_ticks_ > 0) {
+      // 움직이던 일이 0.5 s 안에 끝났다 — 상태는 방금 정해졌고, 정지 명령(0)을 끊지 않는다
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — 방금 일이 끝나 다시 확인하지 않는다");
+    } else {
+      RCLCPP_INFO(get_logger(), "초기 위치 받음 — 도크 상태를 라이다로 다시 본다");
+      start_job_locked(Job::kRecheck);
+      return;
+    }
+    if (was_init) {
+      publish_state_locked();   // pose_init 'pending' 을 남기지 않는다
     }
   }
 
@@ -1051,7 +1334,7 @@ private:
         // 떠난 뒤에도(앱 수동 주행 등) 1 s 마다 도크 자리로 되돌린다(11-19 검토).
         done = true;
         pose_result_ = "set_far";
-      } else if (init_pub_->get_subscription_count() > 0) {
+      } else if (amcl_listening()) {
         send_initial_pose_locked(now);   // AMCL 이 받을 때까지 1 s 마다
       }
     }
@@ -1074,6 +1357,17 @@ private:
     }
   }
 
+  // AMCL 이 /initialpose 를 듣는가. 구독자 수로는 안 된다 — 이 노드도 /initialpose 를 듣는다(11-24).
+  bool amcl_listening() const
+  {
+    for (const auto & i : get_subscriptions_info_by_topic("/initialpose")) {
+      if (i.node_name() == "amcl") {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void send_initial_pose_locked(double now)
   {
     geometry_msgs::msg::PoseWithCovarianceStamped m;
@@ -1094,7 +1388,7 @@ private:
   void publish_state_locked()
   {
     std::string state = "idle";
-    if (job_ == Job::kApproach || job_ == Job::kRetreat) {
+    if (job_ == Job::kApproach || job_ == Job::kRetreat || job_ == Job::kSeek) {
       state = "docking";
     } else if (job_ == Job::kUndock) {
       state = "undocking";
@@ -1167,6 +1461,7 @@ private:
   std::string map_id_;
   bool auto_initial_pose_{true};
   double boot_check_s_{20.0};
+  double recheck_s_{2.0};
   std::string trace_dir_;
   std::ofstream trace_;
 
@@ -1182,6 +1477,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> us_subs_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr amcl_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr init_sub_;   // 평소 구독
   rclcpp::TimerBase::SharedPtr job_timer_;
   rclcpp::TimerBase::SharedPtr pose_timer_;
 
@@ -1192,6 +1488,23 @@ private:
   std::unique_ptr<vd::UndockController> undock_;
   std::unique_ptr<vd::VDetector> finder_;
   int find_streak_{0};
+  int find_scans_{0};
+  // 다가가며 찾기
+  enum class SeekPhase { kWaitAmcl, kTurn, kFwd };
+  SeekPhase seek_phase_{SeekPhase::kWaitAmcl};
+  bool seek_tried_{false};
+  std::optional<vd::Fail> seek_fail_;
+  std::string seek_why_;
+  vd::Pose2 seek_apex_;
+  double seek_turn_{0.0};
+  double seek_yaw_{0.0};
+  double seek_imu_t_{0.0};
+  double seek_fwd_m_{0.0};
+  double seek_fwd_t0_{0.0};
+  int seek_front_hits_{0};
+  double find_nearest_{std::numeric_limits<double>::infinity()};
+  std::optional<vd::Pose2> user_pose_;   // 사람이 마지막으로 잡은 초기 위치(지도)
+  bool boot_user_pose_{false};           // 켤 때 확인 중 사람이 초기 위치를 잡았다 — 도크 위치로 AMCL 을 잡지 않는다
   std::optional<vd::VDetection> find_det_;
   vd::DockPose find_pose_;
   int attempt_{0};

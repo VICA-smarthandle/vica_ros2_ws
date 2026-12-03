@@ -43,7 +43,7 @@ from rclpy.executors import (ExternalShutdownException, MultiThreadedExecutor, S
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rcl_interfaces.msg import Log
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, Range
 from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
@@ -76,6 +76,7 @@ from .dock_spot import DOCK_DESTINATION_ID, dock_yaml_path, read_dock_spot, stag
 from .home_storage import HOME_UNREACHABLE_MESSAGE, HomeStorage, build_home, near_home
 from .ledger import (COV_UNKNOWN, Ledger, LedgerStore, apply_goal_event, confirm_abort_name,
                      place_here, state_fields)
+from .manual_drive_lock import MSG_MANUAL_BUSY, ManualDriveLock
 from .map_meta import load_map_meta
 from .mission_logic import (
     APPROACH_BT_FILE,
@@ -107,6 +108,7 @@ from .mission_logic import (
     MSG_APPROACH_REASK,
     MSG_DEST_RETRY,
     MSG_DOCK_GO,
+    MSG_UNDOCK,
     MissionLogic,
     NAV_TREE_GUIDED,
     NAV_TREE_WAIT,
@@ -150,6 +152,7 @@ from .question_record import QuestionRecord, QuestionTracker, answer_for
 from .obstacle_inputs import (
     BASE_FRAME,
     LASER_DEFAULT,
+    OBSTACLE_US_TOPICS,
     Guard,
     OdomTrail,
     depth_frame_ok,
@@ -772,6 +775,27 @@ class MissionManagerNode(Node):
             self._on_wait_spot_request,
             callback_group=self._main_group,
         )
+        # 앱 수동 주행 점유(2026-12-03, manual_drive_lock.py). 점유 중에는 앱·감지가 보내는 주행 요청을
+        # 거절한다. 음성(/vica/intent)은 막지 않고, 음성으로 주행이 시작되면 점유가 풀린다.
+        self._manual = ManualDriveLock()
+        self._manual_mutex = threading.Lock()
+        for name, handler in (("manual_drive_claim", self._on_manual_claim),
+                              ("manual_drive_release", self._on_manual_release)):
+            self.create_service(
+                MissionCommand, f"/vica/mission/{name}", handler,
+                callback_group=self._main_group,
+            )
+        self.create_subscription(
+            String, "/vica/mission/manual_drive_alive", self._on_manual_alive, 10,
+            callback_group=self._main_group,
+        )
+        # 점유한 기기 식별값 JSON {"owner": ""}(빈 문자열 = 없음). 바뀔 때와 1 Hz(_publish_robot_state)로 낸다 —
+        # 앱(rosbridge)이 나중에 붙어도 1 s 안에 받는다.
+        self._pub_manual_state = self.create_publisher(
+            String, "/vica/mission/manual_drive_state",
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
         self.create_service(
             Trigger,
             "/vica/mission/reload_destinations",
@@ -1362,7 +1386,7 @@ class MissionManagerNode(Node):
         response: MissionCommand.Response,
     ) -> MissionCommand.Response:
         """경비 시작. patrol.yaml 을 읽어 로직에 넘긴다 — 수락하면 감지 노드 준비부터 기다린다."""
-        if self._dock_refuse(response, "경비 시작"):
+        if self._dock_refuse(response, "경비 시작") or self._manual_refuse(response, "경비 시작"):
             return response
         route, problem, watch_off = self._load_patrol_route()
         pose_known = self._robot_pose is not None and self._pose_cov_xy <= COV_UNKNOWN
@@ -1754,7 +1778,7 @@ class MissionManagerNode(Node):
             response.accepted = False
             response.message = "request_id가 canonical UUID 형식이 아닙니다."
             return response
-        if self._dock_refuse(response, "홈 복귀"):
+        if self._dock_refuse(response, "홈 복귀") or self._manual_refuse(response, "홈 복귀"):
             return response
 
         before = self.logic.state
@@ -1874,6 +1898,11 @@ class MissionManagerNode(Node):
             node.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", wrap(self._obs_amcl_msg), kept,
                                      callback_group=group)
             node.create_subscription(TFMessage, "/tf_static", wrap(self._obs_static), static, callback_group=group)
+            # 전방 초음파(2026-11-25 사용자) — 라이다·깊이에 안 보인 장애물의 감속·정지 원인으로 쓴다. 작은 메시지(채널당
+            # 약 5 Hz)라 늘 받고 안내 주행이 아니면 콜백이 버린다 — 출발 순간(_obs_start)에 만들 구독을 늘리지 않는다.
+            us_qos = QoSProfile(depth=5, history=HistoryPolicy.KEEP_LAST, reliability=ReliabilityPolicy.BEST_EFFORT)
+            for us_topic in OBSTACLE_US_TOPICS:
+                node.create_subscription(Range, us_topic, wrap(self._obs_range), us_qos, callback_group=group)
             # 판정 타이머와 나머지 입력은 _obs_start 가 연다.
             self._obs_timer = node.create_timer(0.1, wrap(self._obs_tick), callback_group=group)
             self._obs_timer.cancel()
@@ -2001,6 +2030,10 @@ class MissionManagerNode(Node):
             self._laser_offset = (tr.transform.translation.x, tr.transform.translation.y)
         return self._laser_offset
 
+    def _obs_range(self, msg: Range) -> None:
+        if self._obs_on:                 # 늘 받는 구독 — 판정 입력은 안내 주행 중에만 쌓는다
+            self._obstacle.on_range(self._now(), msg.range, msg.min_range, msg.max_range)
+
     def _obs_scan(self, msg: LaserScan) -> None:
         t = self._now()
         self._obs_pose(t)
@@ -2063,6 +2096,9 @@ class MissionManagerNode(Node):
         판단(60초 억제·상태·E-stop)은 mission_logic, 기하(1.1 m goal)는
         approach_geometry 가 한다. 여기는 srv 계약의 형식 검증과 배선만 한다.
         """
+        if self._manual_refuse(response, "사람 접근"):
+            # 관리자가 수동으로 조종하는 중에 로봇이 스스로 사람에게 가면 두 명령이 섞인다(2026-12-03).
+            return response
         if self._dock is not None and (self._dock.mode or self._dock.undock_pending
                                        or self._dock.near_dock):
             # 도킹 중(도크 안·나오다 멈춤 포함)에는 사람에게 다가가지 않는다(2026-11-18·19 사용자: 원격만 받는다).
@@ -2280,7 +2316,7 @@ class MissionManagerNode(Node):
         destination_id = self._check_destination_request(request, response)
         if destination_id is None:
             return response
-        if self._dock_refuse(response, label):
+        if self._dock_refuse(response, label) or self._manual_refuse(response, label):
             return response
         # 앱은 어느 상태든 선점한다(ESTOPPED 예외) — 내부에서 전부 취소 후
         # 즉시 출발 (2026-08-31 사용자 결정, on_app_destination 주석 참고).
@@ -2325,7 +2361,7 @@ class MissionManagerNode(Node):
         destination_id = self._check_destination_request(request, response)
         if destination_id is None:
             return response
-        if self._dock_refuse(response, "대기 장소 가보기"):
+        if self._dock_refuse(response, "대기 장소 가보기") or self._manual_refuse(response, "대기 장소 가보기"):
             return response
         destination = self.destinations.get(destination_id)
         actions, reason = self.logic.on_app_wait_spot(
@@ -2416,6 +2452,7 @@ class MissionManagerNode(Node):
         self._run_actions(actions)
 
     def _tick(self) -> None:
+        self._manual_check()
         self._question_safely(self._tick_question)
         before = self.logic.state
         status = self._poll_nav_status()
@@ -2434,8 +2471,10 @@ class MissionManagerNode(Node):
             self._nav_distance_remaining() if status == NavStatus.RUNNING else None
         )
         # Nav2 준비 여부는 손 놓침 뒤 자동 재출발에만 쓴다 — 그때만 묻는다.
+        # 출발 직전 잡기 대기(2026-11-25)도 tick 이 출발시키므로 그동안은 묻는다.
         nav_ready = (self._nav2_ready()
-                     if self.logic.dialog_state == DIALOG_PAUSED_HANDLE else True)
+                     if (self.logic.dialog_state == DIALOG_PAUSED_HANDLE or self.logic.depart_grip_pending)
+                     else True)
         dialog_before = self.logic.dialog_state
         actions = self.logic.on_tick(self._now(), status, distance, nav_ready=nav_ready)
         # 대장(P1): 확인 대기(CONFIRMING)였다가 출발 없이 접혔으면(거절·시간초과·호출로 접음)
@@ -2503,6 +2542,75 @@ class MissionManagerNode(Node):
         for key, value in fields.items():
             setattr(msg, key, value)
         self.pub_state.publish(msg)
+        self._publish_manual_state()
+
+    # -- 앱 수동 주행 점유 (2026-12-03, manual_drive_lock.py) ------------------------
+
+    _MANUAL_IDLE_STATES = (State.IDLE, State.ARRIVED, State.FAILED)
+
+    def _manual_idle(self) -> bool:
+        """수동 주행을 받을 수 있는 쉬는 상태인가. 도킹 흐름이 바퀴를 쥐고 있으면 아니다."""
+        if self._dock is not None and self._dock.busy():
+            return False
+        return self.logic.state in self._MANUAL_IDLE_STATES
+
+    def _publish_manual_state(self) -> None:
+        manual = getattr(self, "_manual", None)
+        pub = getattr(self, "_pub_manual_state", None)
+        if manual is None or pub is None:
+            return
+        # 앱 rosbridge 클라이언트는 String 의 data 를 JSON 객체로 읽는다.
+        pub.publish(String(data=json.dumps({"owner": manual.owner})))
+
+    def _manual_refuse(self, response, label: str) -> bool:
+        """수동 주행 점유 중이면 거절 응답을 채우고 True."""
+        manual = getattr(self, "_manual", None)
+        if manual is None or not manual.active:
+            return False
+        response.accepted = False
+        response.message = MSG_MANUAL_BUSY
+        self.get_logger().warn(f"{label} 요청 거부: 앱 수동 주행 점유 중")
+        return True
+
+    def _on_manual_claim(self, request: MissionCommand.Request,
+                         response: MissionCommand.Response) -> MissionCommand.Response:
+        with self._manual_mutex:
+            was = self._manual.owner
+            ok, message = self._manual.claim(
+                request.request_id, self._now(), self._manual_idle(), self._estop_active)
+        response.accepted = ok
+        response.message = message
+        if ok and not was:
+            self.get_logger().info("앱 수동 주행 점유 시작")
+        elif not ok:
+            self.get_logger().warn(f"앱 수동 주행 점유 거부: {message} (state={self.logic.state.value})")
+        self._publish_manual_state()
+        return response
+
+    def _on_manual_release(self, request: MissionCommand.Request,
+                           response: MissionCommand.Response) -> MissionCommand.Response:
+        with self._manual_mutex:
+            was = self._manual.owner
+            ok = self._manual.release(request.request_id)
+        response.accepted = ok
+        response.message = "수동 주행을 끝냈습니다." if ok else "다른 기기의 수동 주행이라 끝낼 수 없습니다."
+        if ok and was:
+            self.get_logger().info("앱 수동 주행 점유 해제(앱)")
+        self._publish_manual_state()
+        return response
+
+    def _on_manual_alive(self, msg: String) -> None:
+        with self._manual_mutex:
+            self._manual.alive(msg.data, self._now())
+
+    def _manual_check(self) -> None:
+        if getattr(self, "_manual", None) is None:   # 맨몸 생성 시험(__new__)
+            return
+        with self._manual_mutex:
+            why = self._manual.check(self._now(), self._manual_idle(), self._estop_active)
+        if why:
+            self.get_logger().info(f"앱 수동 주행 점유 해제: {why}")
+            self._publish_manual_state()
 
     # -- 질문 기록 (설계 2026-11-14 4.1) -------------------------------------------
 
@@ -3249,6 +3357,8 @@ class MissionManagerNode(Node):
     def _on_dock_start(self, request: MissionCommand.Request,
                        response: MissionCommand.Response) -> MissionCommand.Response:
         """앱 '도킹 시작'(목업 62). 도크 앞 1 m 까지 Nav2 로 간 뒤 들어간다(바로 옆이면 제자리 회전)."""
+        if self._manual_refuse(response, "도킹 시작"):
+            return response
         with self._dock_lock:
             staging = self._dock_staging()
             in_zone, near_spin = self._dock_near(staging)
@@ -3267,12 +3377,17 @@ class MissionManagerNode(Node):
     def _on_dock_undock(self, request: MissionCommand.Request,
                         response: MissionCommand.Response) -> MissionCommand.Response:
         """앱 '도크에서 나오기'(목업 67). 후진 → 제자리 회전 → 주행 모드(그 자리)."""
+        if self._manual_refuse(response, "도크에서 나오기"):
+            return response
         with self._dock_lock:
             ok, reason, cmds = self._dock.request_undock(
                 self.logic.state == State.IDLE, self._estop_active)
             self._dock_apply(cmds)
+        if ok:
+            # 도킹 시작과 같게 받아들여질 때 한 번 알린다(2026-11-25 사용자 — 앱 알림만 뜨고 로봇은 말하지 않았다)
+            self._run_actions([Say(MSG_UNDOCK, priority="narration")])
         response.accepted = ok
-        response.message = "도크에서 나옵니다." if ok else self._DOCK_REPLY.get(reason, reason)
+        response.message = MSG_UNDOCK if ok else self._DOCK_REPLY.get(reason, reason)
         self.get_logger().info(f"앱 도크에서 나오기: {reason}")
         return response
 

@@ -116,12 +116,42 @@ void UndockController::on_scan(
   }
   ++scans_;
   const auto det = det_.detect(ranges, amin, inc, range_min);
+  bool take = false;
+  DockPose pz;
   if (det) {
-    const DockPose pz = pose_in_dock(*det);
+    pz = pose_in_dock(*det);
+    // 11-24 실기: 도크가 딸려 오다 풀리는 순간 검출 한 장이 37.6 → 183.8 cm(좌우 +37.9 cm·방향 +58.5°)로 튀어
+    // 후진이 28 cm 에서 끝났고, 도크 바로 앞에서 회전하려다 막혔다. 축에서 크게 벗어났거나 직전 값에서 갑자기 뛴
+    // 검출은 버린다. 버린 값이 5번 연속 서로 같으면(처음 값이 틀렸거나 도크가 정말 옮겨졌다) 그 값으로 다시 잡는다.
+    const bool off_axis = std::abs(pz.y) > p_.max_y || std::abs(pz.th) > rad(p_.max_th_deg);
+    const bool jumped = has_x_ && std::abs(pz.x - x_) > p_.jump_m + p_.jump_rate * (now - x_t_);
+    if (!off_axis && !jumped) {
+      take = true;
+      has_alt_ = false;
+      alt_streak_ = 0;
+    } else {
+      if (!off_axis) {
+        const bool same = has_alt_ && std::abs(pz.x - alt_x_) < 0.02;
+        alt_streak_ = same ? alt_streak_ + 1 : 1;
+        alt_x_ = pz.x;
+        has_alt_ = true;
+        if (alt_streak_ >= p_.reanchor_scans) {
+          take = true;
+          has_alt_ = false;
+          alt_streak_ = 0;
+        }
+      }
+      if (!take) {
+        ++rejected_;
+      }
+    }
+  }
+  if (take) {
     x_ = pz.x;
     th_ = pz.th;
     x_t_ = now;
     has_x_ = true;
+    ++x_seq_;
     if (phase_ == UndockPhase::kWait) {
       const bool ok = has_streak_ref_ && std::abs(pz.x - streak_ref_) < 0.01;
       streak_ = ok ? streak_ + 1 : 1;
@@ -206,7 +236,11 @@ Cmd UndockController::on_timer(double now)
   } else if (phase_ == UndockPhase::kBack) {
     const double traveled = has_x_ ? x_ - x_start_ : 0.0;
     const double remain = back_ - traveled;
-    if (remain <= p_.lead_back) {
+    if (x_seq_ != end_seq_) {   // 새로 받은 값마다 한 번 센다(타이머 20 Hz, 스캔 ≈10 Hz)
+      end_seq_ = x_seq_;
+      end_hits_ = remain <= p_.lead_back ? end_hits_ + 1 : 0;
+    }
+    if (end_hits_ >= p_.end_scans) {
       phase_ = UndockPhase::kSettleBack;
       back_stop_x_ = x_;
       settle_until_ = now + 1.0;
@@ -260,20 +294,31 @@ Cmd UndockController::on_timer(double now)
       turn_stop_deg_ = deg(turned);
       settle_until_ = now + 1.0;
     } else {
-      const UsMin all = us_min(now, true);   // 뒤 2 + 뒷바퀴 옆 2
+      const UsMin all = us_min(now, true);   // 뒤 2 + 뒷바퀴 옆 2(신선도·천천히 판정)
+      const UsMin rear_m = us_min(now, false);   // 뒤 2
+      std::optional<double> side_d;              // 뒷바퀴 옆 2
+      for (int i = kSideRight; i <= kSideLeft; ++i) {
+        if (us_has_[i]) {
+          side_d = side_d ? std::min(*side_d, us_r_[i]) : us_r_[i];
+        }
+      }
+      const bool rear_near = rear_m.d && *rear_m.d < p_.turn_stop_rear;
+      const bool side_near = side_d && *side_d < p_.turn_stop_side;
       const bool gyro_ok = now - (has_imu_t_ ? imu_t_ : 0.0) <= 0.3;
       std::string why;
       if (!gyro_ok) {
         why = "자이로 값이 안 들어옴";
       } else if (!all.fresh) {
         why = "초음파(뒤·옆뒤) 값이 안 들어옴";
-      } else if (all.d && *all.d < p_.turn_stop) {
-        why = "회전 중 초음파에 가까운 물체";
+      } else if (rear_near) {
+        why = "회전 중 뒤 초음파에 가까운 물체";
+      } else if (side_near) {
+        why = "회전 중 옆 초음파에 가까운 물체";
       } else if (sweep_hits_ >= 3) {
         why = "회전 반경 안에 라이다 점";
       }
-      const bool ok = gyro_ok && all.fresh && (!all.d || *all.d >= p_.turn_resume) &&
-        sweep_hits_ < 3;
+      const bool ok = gyro_ok && all.fresh && (!rear_m.d || *rear_m.d >= p_.turn_resume_rear) &&
+        (!side_d || *side_d >= p_.turn_resume_side) && sweep_hits_ < 3;
       if (!set_hold(now, why, ok) && !finished()) {
         // 가까운 것이 있으면 천천히(초음파 갱신 한 번 사이 손잡이 끝 이동 9 → 3.5 cm)
         const bool slow = (all.d && *all.d < p_.slow_dist) || slow_hits_ >= 3;

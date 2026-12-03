@@ -10,7 +10,7 @@ from vica_mission_manager.dock_spot import (
     BUMPER_X, DOCK_DESTINATION_ID, read_dock_spot, staging_destination,
 )
 from vica_mission_manager.mission_logic import (
-    MSG_DOCK_GO, MSG_DOCK_WAIT, MSG_DOCK_WAKE, MissionLogic, Navigate, NavStatus, Say, SpinInPlace,
+    MSG_DOCK_GO, MSG_DOCK_WAIT, MSG_DOCK_WAKE, MSG_UNDOCK, MissionLogic, Navigate, NavStatus, Say, SpinInPlace,
     State, WakeReply,
 )
 
@@ -146,9 +146,10 @@ def test_wake_while_docked_says_dock_ment_and_does_not_listen():
     acts = logic.on_wake_call(0.0)
     assert Say(MSG_DOCK_WAKE, priority="response") in acts
     assert WakeReply(listen=False) in acts
-    assert MSG_DOCK_WAKE == "비카가 밥 먹고 있어요. 밥 먹을때는 개도 안 건드린다는 속담이 있죠"
+    assert MSG_DOCK_WAKE == "비카가 충전중입니다"           # 11-25 사용자가 바꿈(전 '밥 먹고 있어요…')
+    # 나오는 중(앱 나오기·원격 주행 전에 먼저 나오기)에도 정해 준 말만 하고 듣지 않는다(11-25 사용자 — 전엔 말없이 무시)
     logic.dock_mode = MODE_UNDOCKING
-    assert logic.on_wake_call(0.0) == [WakeReply(listen=False)]
+    assert logic.on_wake_call(0.0) == [Say(MSG_DOCK_WAIT, priority="response"), WakeReply(listen=False)]
 
 
 def test_dialog_state_shows_dock_mode():
@@ -235,7 +236,7 @@ def test_undock_pending_allows_resume_and_blocks_voice():
     acts = logic.on_wake_call(0.0)
     assert Say(MSG_DOCK_WAIT, priority="response") in acts
     assert WakeReply(listen=False) in acts
-    assert MSG_DOCK_WAIT == "비카가 아직 밥을 덜 먹었어요. 조금만 기다려주세요"
+    assert MSG_DOCK_WAIT == "비카가 도킹에서 나오고 있어요"   # 11-25 사용자가 바꿈(전 '아직 밥을 덜 먹었어요…')
     assert logic.dialog_state == "idle"                      # 앱 화면은 평소 그대로(버튼만 더 보인다)
 
 
@@ -255,6 +256,23 @@ def test_cancel_then_success_does_not_release_held_drive():
 def test_dock_go_phrase_is_fixed():
     """11-19 사용자: 도크에 들어갈 때 '도킹 위치로 복귀합니다' 안내."""
     assert MSG_DOCK_GO == "도킹 위치로 복귀합니다"
+
+
+def test_undock_phrase_is_fixed():
+    """11-25 사용자: 앱 '도크에서 나오기'가 받아들여지면 앱 알림 글자 그대로 로봇도 말한다."""
+    assert MSG_UNDOCK == "도크에서 나옵니다."
+
+
+def test_app_undock_speaks_like_dock_start():
+    # 도킹 시작(_on_dock_start)과 같은 자리·같은 등급 — 받아들여졌을 때만 한 번, 앱 알림도 같은 글자.
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "vica_mission_manager" / "mission_manager_node.py").read_text(
+        encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "_on_dock_undock")
+    gate = next(n for n in fn.body if isinstance(n, ast.If) and ast.unparse(n.test) == "ok")
+    assert [ast.unparse(s) for s in gate.body] == ["self._run_actions([Say(MSG_UNDOCK, priority='narration')])"]
+    assert "MSG_UNDOCK if ok else" in ast.unparse(fn)
 
 
 def test_retry_rereads_dock_spot_and_spins_when_near():
@@ -376,6 +394,10 @@ def test_staging_relation_and_start_class():
     assert classify_start(0.31, 0.0) == "zone"           # 구동축~꼭짓점 0.84 m — 돌면 닿는다
     assert classify_start(0.0, 0.40) == "far"            # 옆으로 0.3 m 넘음 — 돌아도 범위 밖이라 Nav2
     assert classify_start(-0.80, 0.0) == "far"
+    # 12-03 실기: 수동 주행 뒤 준비 위치 0.50 m 뒤(꼭짓점 1.65 m)에서 바로 들어가려다 not_found — 이제 Nav2 로 간다
+    assert classify_start(-0.50, 0.07) == "far"
+    assert classify_start(-0.30, 0.0) == "spin"          # 여기까지는 도킹 노드가 다가가며 찾는다(최대 30 cm)
+    assert classify_start(-0.31, 0.0) == "far"
     assert classify_start(0.40, 0.20) == "zone"          # 도크 쪽으로 들어온 자리 — Nav2 로 돌지 않는다
     assert classify_start(0.86, 0.0) == "zone"           # 도크 안(구동축 기준)
     assert classify_start(0.40, 0.60) == "far"
