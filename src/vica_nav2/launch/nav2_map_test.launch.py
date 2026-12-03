@@ -512,50 +512,41 @@ def generate_launch_description():
                     ],
                     respawn=False,
                 ),
-                # 기동을 한 번 더 시킨다 (2026-09-02 실기 재발 후).
+                # 관리자를 거치지 않고 collision_monitor 를 직접 살린다(2026-12-03 실기 후).
                 #
                 # **왜 필요한가.** collision_monitor 는 /cmd_vel_req 를 만드는
                 # 유일한 노드다. 활성화에 실패하면 Nav2 가 멀쩡히 경로를 계산해도
                 # 명령이 밖으로 못 나가고, 노드는 살아 있어서 목록에는 보인다 —
-                # 알아채기 가장 어려운 고장이다. 실제로 두 번 겪었다
-                # (2026-09-02 오전·저녁).
+                # 알아채기 가장 어려운 고장이다(2026-09-02 오전·저녁, 11-26 16:33,
+                # 12-03 20:03).
                 #
-                # **왜 실패하나.** 관리자가 get_state 를 부르면 nav2_util 의
-                # ServiceClient 가 이렇게 동작한다.
+                # **종전 처방(09-02 manage_nodes 재시도)이 왜 모자랐나.** 관리자가
+                # get_state 응답을 잃으면 2 s 뒤 포기하므로 다시 시키면 됐다. 그런데
+                # 12-03 20:03 에는 **configure 응답**을 잃었다. change_state 는
+                # 시간제한이 없어(nav2_util service_client.hpp invoke 기본 -1) 관리자가
+                # 영원히 멈췄고, 같은 스레드의 manage_nodes 재시도 호출도 13분 넘게
+                # 응답 없이 걸려 있었다. keepout 관리자도 09-03 에 같은 일을 겪었다.
                 #
-                #     while (!wait_for_service(1s)) { ... }      # 상대가 뜰 때까지 무한 대기
-                #     async_send_request(...)
-                #     spin_until_future_complete(future, 2s)     # 응답을 2초만 기다린다
+                # **처방.** keepout 구조(위)와 같이 노드에 직접 묻고 필요한 전이만
+                # 시킨다. 다만 ros2 CLI 대신 rclpy 한 프로세스(vica_nav2.lifecycle_rescue)
+                # 로 하고 모든 호출에 시간제한을 둔다. unconfigured·inactive 가 3 s
+                # 간격으로 두 번 연속일 때만 손대므로 정상 기동 중인 관리자와 겹치지
+                # 않는다. active 를 확인하면 바로 끝난다. 60 s 안에 못 살리면
+                # '[lifecycle 확인] 실패' 줄을 남기고, 모드 노드가 그 줄을 Nav2 기동
+                # 중단으로 보고 한 번 다시 띄운다.
                 #
-                # 요청 경로는 wait_for_service 가 보장하지만 **응답 경로는 보장하지
-                # 않는다.** 기동 순간 DDS 가 아직 응답 writer 를 매칭하지 못하면
-                # collision_monitor 가 답을 보내려다 버린다 — 그 순간이 로그에
-                # "failed to send response ... client will not receive response"
-                # 로 남는다. 관리자는 2초 뒤 포기하고 "Aborting bringup" 한다.
-                # **재시도가 없다.**
-                #
-                # **왜 타이머 지연이 아닌가.** 실측이 반증한다 — 실패한 회차가
-                # 오히려 더 늦게(프로세스 시작 +8.0초) 시작했고, 가장 빨리 시작한
-                # 회차(+6.3초)는 성공했다. 지연과 성패에 상관이 없다. 이 경합은
-                # 기다려서 피하는 것이 아니라 다시 해서 넘는 것이다.
-                #
-                # **왜 무해한가.** manage_nodes STARTUP 은 이미 active 인 노드에
-                # 대해 아무 일도 하지 않는다. 성공한 회차에서는 로그 한 줄만 남는다.
-                # 그래서 "실패했을 때만 살아나는" 안전핀이 된다.
-                #
-                # 12초로 두는 것은 실측 기준이다 — 정상 회차에서 Activating 이
-                # 프로세스 시작 +9.0초에 끝났다. 그보다 뒤여야 정상 기동을
-                # 방해하지 않는다.
+                # 15 s 는 실측 기준이다 — 정상 회차 Activating 은 프로세스 시작
+                # +9 s, 12-03 20:03 은 configure 시작이 +11 s 였다.
                 TimerAction(
-                    period=12.0,
+                    period=15.0,
                     actions=[
                         ExecuteProcess(
                             cmd=[
-                                "ros2", "service", "call",
-                                "/lifecycle_manager_collision_monitor/manage_nodes",
-                                "nav2_msgs/srv/ManageLifecycleNodes",
-                                "{command: 0}",   # 0 = STARTUP
+                                "python3", "-m", "vica_nav2.lifecycle_rescue",
+                                "--node", "collision_monitor",
+                                "--deadline", "60",
                             ],
+                            name="collision_monitor_rescue",
                             output="screen",
                             shell=False,
                         ),
