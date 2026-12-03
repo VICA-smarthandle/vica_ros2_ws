@@ -394,6 +394,10 @@ def test_staging_relation_and_start_class():
     assert classify_start(0.31, 0.0) == "zone"           # 구동축~꼭짓점 0.84 m — 돌면 닿는다
     assert classify_start(0.0, 0.40) == "far"            # 옆으로 0.3 m 넘음 — 돌아도 범위 밖이라 Nav2
     assert classify_start(-0.80, 0.0) == "far"
+    # 12-03 실기: 수동 주행 뒤 준비 위치 0.50 m 뒤(꼭짓점 1.65 m)에서 바로 들어가려다 not_found — 이제 Nav2 로 간다
+    assert classify_start(-0.50, 0.07) == "far"
+    assert classify_start(-0.30, 0.0) == "spin"          # 여기까지는 도킹 노드가 다가가며 찾는다(최대 30 cm)
+    assert classify_start(-0.31, 0.0) == "far"
     assert classify_start(0.40, 0.20) == "zone"          # 도크 쪽으로 들어온 자리 — Nav2 로 돌지 않는다
     assert classify_start(0.86, 0.0) == "zone"           # 도크 안(구동축 기준)
     assert classify_start(0.40, 0.60) == "far"

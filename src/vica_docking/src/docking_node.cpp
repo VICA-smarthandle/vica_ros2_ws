@@ -47,6 +47,7 @@
 
 #include "vica_docking/approach.hpp"
 #include "vica_docking/dock_spot.hpp"
+#include "vica_docking/scan_zones.hpp"
 #include "vica_docking/undock.hpp"
 #include "vica_docking/v_detector.hpp"
 
@@ -186,7 +187,7 @@ public:
 private:
   // kRecheck: 사람이 초기 위치를 잡은 뒤 도크 상태를 라이다로 다시 본다(11-24). kBoot 처럼 움직이지 않고,
   // 다른 요청이 오면 접힌다.
-  enum class Job { kNone, kBoot, kRecheck, kRegister, kApproach, kRetreat, kUndock };
+  enum class Job { kNone, kBoot, kRecheck, kRegister, kApproach, kSeek, kRetreat, kUndock };
 
   static const char * job_name(Job j)
   {
@@ -196,13 +197,17 @@ private:
       case Job::kRecheck: return "recheck";
       case Job::kRegister: return "register";
       case Job::kApproach: return "approach";
+      case Job::kSeek: return "seek";
       case Job::kRetreat: return "retreat";
       case Job::kUndock: return "undock";
     }
     return "";
   }
 
-  bool motion_job(Job j) const {return j == Job::kApproach || j == Job::kRetreat || j == Job::kUndock;}
+  bool motion_job(Job j) const
+  {
+    return j == Job::kApproach || j == Job::kSeek || j == Job::kRetreat || j == Job::kUndock;
+  }
   // 지금 일을 접고 새 요청을 받아도 되는가(켤 때 확인·다시 확인은 보기만 한다)
   bool yields(Job j) const {return j == Job::kNone || j == Job::kBoot || j == Job::kRecheck;}
 
@@ -237,7 +242,7 @@ private:
           o2);
       }
     }
-    if (j == Job::kRetreat || j == Job::kUndock) {
+    if (j == Job::kRetreat || j == Job::kUndock || j == Job::kSeek) {
       if (!imu_sub_) {
         imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
           "/imu/base_link", rclcpp::SensorDataQoS(),
@@ -319,6 +324,7 @@ private:
     stop_pose_init_locked("moved");   // 이제 움직인다 — 켜질 때 잡던 초기 위치를 더 보내지 않는다
     cancel_req_ = false;
     attempt_ = 1;
+    seek_tried_ = false;
     begin_approach_locked();
     res.success = true;
     res.message = "accepted";
@@ -367,6 +373,10 @@ private:
     }
     if (undock_) {
       undock_->abort(vd::Fail::kCanceled, "사용자가 멈춤");
+    }
+    if (job_ == Job::kSeek && !seek_fail_) {
+      seek_fail_ = vd::Fail::kCanceled;
+      seek_why_ = "사용자가 멈춤";
     }
     res.success = motion_job(job_);
     res.message = res.success ? "canceling" : "idle";
@@ -523,7 +533,13 @@ private:
     } else if ((job_ == Job::kRetreat || job_ == Job::kUndock) && undock_) {
       undock_->on_scan(now, m->ranges, m->angle_min, m->angle_increment, m->range_min);
       trace_locked(now);
-    } else if ((job_ == Job::kBoot || job_ == Job::kRecheck || job_ == Job::kRegister) && finder_) {
+    } else if ((job_ == Job::kBoot || job_ == Job::kRecheck || job_ == Job::kRegister || job_ == Job::kSeek) &&
+      finder_)
+    {
+      if (job_ == Job::kSeek) {
+        seek_front_hits_ = vd::count_bumper_zone(
+          geom_, m->ranges, m->angle_min, m->angle_increment, m->range_min, std::nullopt, ap_.front_zone);
+      }
       ++find_scans_;   // 다시 확인: V자를 못 봤을 때 '라이다는 왔다'(도크 밖)와 '안 왔다'(모름)를 가른다
       const auto det = finder_->detect(m->ranges, m->angle_min, m->angle_increment, m->range_min);
       if (!det) {
@@ -549,6 +565,13 @@ private:
     if (undock_) {
       undock_->on_gyro(mono_now(), m->angular_velocity.z);
     }
+    if (job_ == Job::kSeek) {
+      const double now = mono_now();
+      if (seek_imu_t_ > 0.0 && now - seek_imu_t_ < 0.2) {
+        seek_yaw_ += m->angular_velocity.z * (now - seek_imu_t_);
+      }
+      seek_imu_t_ = now;
+    }
   }
 
   void on_us(int i, sensor_msgs::msg::Range::ConstSharedPtr m)
@@ -571,6 +594,10 @@ private:
     if (undock_) {
       undock_->abort(vd::Fail::kEstop, "비상정지");
     }
+    if (job_ == Job::kSeek && !seek_fail_) {
+      seek_fail_ = vd::Fail::kEstop;
+      seek_why_ = "비상정지";
+    }
   }
 
   void on_foreign_cmd(geometry_msgs::msg::Twist::ConstSharedPtr m)
@@ -584,6 +611,10 @@ private:
     }
     if (undock_) {
       undock_->abort(vd::Fail::kConflict, "다른 노드가 /cmd_vel_req 를 냄");
+    }
+    if (job_ == Job::kSeek && !seek_fail_) {
+      seek_fail_ = vd::Fail::kConflict;
+      seek_why_ = "다른 노드가 /cmd_vel_req 를 냄";
     }
   }
 
@@ -614,6 +645,8 @@ private:
       recheck_tick_locked(now);
     } else if (job_ == Job::kRegister) {
       register_tick_locked(now);
+    } else if (job_ == Job::kSeek) {
+      seek_tick_locked(now);
     } else if (job_ == Job::kApproach && approach_) {
       const vd::Cmd c = approach_->on_timer(now);
       publish_cmd(c);
@@ -726,6 +759,11 @@ private:
     if (r.fail == vd::Fail::kOutOfRange && r.has_start) {
       refine_spot_locked(r.start, false);
     }
+    // 출발할 때 V자를 한 번도 못 찾았다(12-03 실기: Nav2 가 준비 위치 18 cm 뒤·9° 비스듬히 '도착'해 V자가 인식
+    // 거리 끝 — 꼭짓점 1.33 m). 저장된 도크 위치와 AMCL 로 도크 쪽을 보고 천천히 다가가며 한 번 더 찾는다.
+    if (r.fail == vd::Fail::kNotFound && !r.has_start && !seek_tried_ && !cancel_req_ && start_seek_locked()) {
+      return;
+    }
     // 가까이서 놓쳤거나 오차가 크거나 회전 여유가 없으면: 준비 위치로 물러나 한 번 더
     const bool near_fail = r.fail == vd::Fail::kLost || r.fail == vd::Fail::kMisaligned ||
       r.fail == vd::Fail::kTooClose;
@@ -749,6 +787,117 @@ private:
       near_dock_ = (lp->x - geom_.bumper_x) < up_.until_cm / 100.0;
     }   // V자를 한 번도 못 봤으면 전 값을 둔다 — 사람이 가렸을 수 있다(도크 앞인데 내리면 Nav2 가 그 자리에서 돈다)
     fail_locked(r.fail, r.why);
+  }
+
+
+  // ── 다가가며 찾기(12-03 사용자) ─────────────────────────────────────────
+  // 출발할 때 V자를 못 찾으면(not_found) 한 번만: AMCL 로 도크 쪽을 향해 제자리에서 돌고(자이로로 잼), 5 cm/s 로
+  // 최대 30 cm 다가가며 찾는다. V자를 3번 연속 같은 자리로 보면 원래 들어가기(approach)로 넘어간다.
+  // 범퍼→꼭짓점 0.90 m 보다 가까이는 가지 않는다(AMCL 기준). 꼭짓점까지 몸 중심 1.0 m 보다 가까우면 돌지 않는다
+  // (회전 여유: 손잡이 끝 반경 0.67 m + V자 팔). 앞 30 cm 에 물체가 있으면 멈추고 실패.
+  static constexpr double kSeekMinCenterM = 1.0;
+  static constexpr double kSeekMaxCenterM = 2.6;
+  static constexpr double kSeekKeepBumperM = 0.90;
+  static constexpr double kSeekMaxFwdM = 0.30;
+  static constexpr double kSeekV = 0.05;
+
+  bool start_seek_locked()
+  {
+    const auto spot = vd::read_dock_spot(dock_yaml_);
+    if (!spot || spot->map_id != map_id_) {
+      return false;
+    }
+    seek_tried_ = true;
+    seek_apex_ = {spot->apex_x, spot->apex_y, spot->fwd_yaw};
+    seek_phase_ = SeekPhase::kWaitAmcl;
+    seek_fail_.reset();
+    seek_why_.clear();
+    seek_yaw_ = 0.0;
+    seek_imu_t_ = 0.0;
+    seek_front_hits_ = 0;
+    approach_.reset();
+    amcl_.reset();
+    amcl_sub_.reset();
+    ensure_amcl_sub_locked();
+    RCLCPP_INFO(get_logger(), "출발할 때 V자를 못 찾음 — 도크 쪽으로 돌아 천천히 다가가며 찾는다");
+    start_job_locked(Job::kSeek);
+    phase_ = "SEEK";
+    publish_state_locked();
+    return true;
+  }
+
+  void seek_end_locked(vd::Fail f, const std::string & why)
+  {
+    cmd_pub_->publish(geometry_msgs::msg::Twist());
+    fail_locked(f, why);
+  }
+
+  void seek_tick_locked(double now)
+  {
+    if (seek_fail_) {
+      seek_end_locked(*seek_fail_, seek_why_);
+      return;
+    }
+    if (find_streak_ >= 3 && find_det_) {
+      cmd_pub_->publish(geometry_msgs::msg::Twist());
+      RCLCPP_INFO(
+        get_logger(), "다가가며 찾기: V자를 찾음(범퍼→꼭짓점 %.1f cm) — 들어가기를 다시 시작",
+        (find_pose_.x - geom_.bumper_x) * 100.0);
+      begin_approach_locked();
+      return;
+    }
+    if (now - job_t0_ > 20.0) {
+      seek_end_locked(vd::Fail::kNotFound, "다가가며 찾기 시간 초과");
+      return;
+    }
+    vd::Cmd c;
+    if (seek_phase_ == SeekPhase::kWaitAmcl) {
+      if (!amcl_) {
+        if (now - job_t0_ > 1.5) {
+          seek_end_locked(vd::Fail::kNotFound, "V자를 못 찾았고 로봇 위치(AMCL)도 없음");
+        }
+        return;
+      }
+      const double dx = seek_apex_.x - amcl_->x;
+      const double dy = seek_apex_.y - amcl_->y;
+      const double d = std::hypot(dx, dy);
+      if (d < kSeekMinCenterM || d > kSeekMaxCenterM) {
+        seek_end_locked(
+          vd::Fail::kNotFound, "V자를 못 찾음(도크까지 " + fmt("%.2f", d) + " m — 다가가며 찾는 범위 밖)");
+        return;
+      }
+      seek_turn_ = vd::wrap_angle(std::atan2(dy, dx) - amcl_->yaw);
+      seek_fwd_m_ = std::clamp(d - geom_.bumper_x - kSeekKeepBumperM, 0.0, kSeekMaxFwdM);
+      RCLCPP_INFO(
+        get_logger(), "다가가며 찾기: 도크까지 %.2f m · 돌 각 %+.1f° · 앞으로 최대 %.0f cm", d,
+        vd::deg(seek_turn_), seek_fwd_m_ * 100.0);
+      seek_phase_ = SeekPhase::kTurn;
+      seek_yaw_ = 0.0;
+      return;
+    }
+    if (seek_phase_ == SeekPhase::kTurn) {
+      const bool gyro_ok = seek_imu_t_ > 0.0 && now - seek_imu_t_ < 0.3;
+      const double rem = seek_turn_ - seek_yaw_;
+      if (std::abs(rem) < vd::rad(3.0)) {
+        seek_phase_ = SeekPhase::kFwd;
+        seek_fwd_t0_ = now;
+      } else if (gyro_ok) {
+        c.w = (rem > 0 ? 1.0 : -1.0) * (std::abs(rem) > vd::rad(10.0) ? 0.25 : 0.10);
+      }
+    } else if (seek_phase_ == SeekPhase::kFwd) {
+      if (seek_front_hits_ >= 3) {
+        seek_end_locked(vd::Fail::kObstacle, "다가가며 찾는 중 앞 30 cm 안에 물체");
+        return;
+      }
+      const double went = (now - seek_fwd_t0_) * kSeekV;
+      if (went < seek_fwd_m_) {
+        c.v = kSeekV;
+      } else if (now - seek_fwd_t0_ - seek_fwd_m_ / kSeekV > 1.0) {
+        seek_end_locked(vd::Fail::kNotFound, "도크 쪽으로 다가가도 V자를 못 찾음");
+        return;
+      }
+    }
+    publish_cmd(c);
   }
 
   void retreat_done_locked()
@@ -1239,7 +1388,7 @@ private:
   void publish_state_locked()
   {
     std::string state = "idle";
-    if (job_ == Job::kApproach || job_ == Job::kRetreat) {
+    if (job_ == Job::kApproach || job_ == Job::kRetreat || job_ == Job::kSeek) {
       state = "docking";
     } else if (job_ == Job::kUndock) {
       state = "undocking";
@@ -1340,6 +1489,19 @@ private:
   std::unique_ptr<vd::VDetector> finder_;
   int find_streak_{0};
   int find_scans_{0};
+  // 다가가며 찾기
+  enum class SeekPhase { kWaitAmcl, kTurn, kFwd };
+  SeekPhase seek_phase_{SeekPhase::kWaitAmcl};
+  bool seek_tried_{false};
+  std::optional<vd::Fail> seek_fail_;
+  std::string seek_why_;
+  vd::Pose2 seek_apex_;
+  double seek_turn_{0.0};
+  double seek_yaw_{0.0};
+  double seek_imu_t_{0.0};
+  double seek_fwd_m_{0.0};
+  double seek_fwd_t0_{0.0};
+  int seek_front_hits_{0};
   double find_nearest_{std::numeric_limits<double>::infinity()};
   std::optional<vd::Pose2> user_pose_;   // 사람이 마지막으로 잡은 초기 위치(지도)
   bool boot_user_pose_{false};           // 켤 때 확인 중 사람이 초기 위치를 잡았다 — 도크 위치로 AMCL 을 잡지 않는다
