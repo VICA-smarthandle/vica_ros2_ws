@@ -47,6 +47,18 @@
 <xacro:property name="frame_bar" value="0.030" />
 <!-- 짐칸에 실은 짐(kg). 시뮬에서 xacro VICA.xacro cargo_mass:=10 처럼 준다. 실주행 TF 에는 영향 없다. -->
 <xacro:arg name="cargo_mass" default="0.0" />
+<!-- 하드웨어 CAD 겉모양(meshes/cad/). 그 폴더는 공개 저장소에 올리지 않는다(.gitignore, 사용자 결정 12-04).
+     Isaac 묶음을 만들 때만 use_cad_meshes:=true. 실주행·RViz 는 기본 false(단순 모양).
+     바뀌는 것은 visual 뿐 — TF·관절·질량·collision 은 둘 다 같다. -->
+<xacro:arg name="use_cad_meshes" default="false" />
+<xacro:property name="use_cad" value="$(arg use_cad_meshes)" />
+<xacro:macro name="cad_visual" params="name mat rgb">
+  <visual name="cad_${name}">
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <geometry><mesh filename="package://vica_description/meshes/cad/${name}.stl" scale="0.001 0.001 0.001"/></geometry>
+    <material name="${mat}"><color rgba="${rgb} 1.0"/></material>
+  </visual>
+</xacro:macro>
 <!-- Measured heights from the ground-aligned base_footprint. -->
 <!-- base_link=0.190, laser_frame=0.382, camera_link=0.320 [m] -->
 <!-- 이 값을 바꾸면 base_link/laser_frame 메시(visual·collision 4곳)만 따라온다.
@@ -215,11 +227,13 @@
        뒤 조각: x -0.1221~-0.0855, 바깥 0.2180, z 0.0313~0.1204
      visual·collision 둘 다 둔다(벽에 닿는 부분이다). 질량은 base_mass 안에 있어 따로 더하지 않는다. -->
 <xacro:macro name="wheel_cover_box" params="sgn x0 x1 yout z0 z1">
+  <xacro:unless value="${use_cad}">
   <visual>
     <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
-    <material name="body_blue"/>
+    <material name="cad_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
+  </xacro:unless>
   <collision>
     <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
@@ -261,14 +275,14 @@
     <geometry>
       <box size="${body_front_x - body_rear_x} ${body_width} ${body_top_z - body_z_bottom}"/>
     </geometry>
-    <material name="body_blue"/>
+    <material name="cad_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <visual>
     <origin xyz="${-axle_offset_x} 0 -${body_center_z}" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_base.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="body_blue"/>
+    <material name="cad_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="${(body_front_x + body_rear_x)/2} 0 ${(body_z_bottom + body_top_z)/2 - base_link_height}" rpy="0 0 0"/>
@@ -286,6 +300,9 @@
   <!-- 구동륜 바퀴 덮개(위 wheel_cover 주석) -->
   <xacro:wheel_cover sgn="1"/>
   <xacro:wheel_cover sgn="-1"/>
+  <xacro:if value="${use_cad}">
+    <xacro:cad_visual name="wheel_covers" mat="cad_white" rgb="0.90 0.90 0.90"/>
+  </xacro:if>
 </link>
 
 <link name="left_wheel_1">
@@ -299,7 +316,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/left_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
@@ -322,7 +339,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/right_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
@@ -344,7 +361,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_left_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
@@ -366,7 +383,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_right_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
@@ -388,7 +405,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_right_caster_steer_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0.222 ${caster_steer_y} 0.0415" rpy="0 0 0"/>
@@ -409,7 +426,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_left_caster_steer_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0.222 ${-caster_steer_y} 0.0415" rpy="0 0 0"/>
@@ -430,7 +447,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="-0.185 -0.0 ${-(laser_z + body_center_z)}" rpy="0 0 0"/>
@@ -441,17 +458,22 @@
 </link>
 
 <link name="camera_link">
+  <xacro:if value="${use_cad}">
+    <xacro:cad_visual name="d455" mat="d455_black" rgb="0.15 0.15 0.15"/>
+  </xacro:if>
   <!-- D455 겉모양: Intel realsense2_description 의 d455.stl (Apache-2.0, meshes/d455.stl.LICENSE).
        camera_link = 몸체 중앙(= 렌즈 중심 높이, camera_z 주석). 메시 원점은 앞판이라
        몸체 두께 26 mm 의 절반만큼 앞으로 민다. rpy 는 Intel xacro 와 같다.
        예전 상자(26 x 124 x 29 mm, 중앙 정렬)와 같은 자리를 차지한다. -->
+  <xacro:unless value="${use_cad}">
   <visual name="d455_body">
     <origin xyz="0.013 0 0" rpy="${pi/2} 0 ${pi/2}"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/d455.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="d455_black"><color rgba="0.15 0.15 0.15 1.0"/></material>
   </visual>
+  </xacro:unless>
   <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다 — 아주 작은 값을 둔다 -->
   <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
 </link>
@@ -528,7 +550,7 @@
       <geometry>
         <mesh filename="package://vica_description/meshes/dyp_a22.stl" scale="0.001 0.001 0.001"/>
       </geometry>
-      <material name="sensor_black"/>
+      <material name="sensor_black"><color rgba="0.05 0.05 0.05 1.0"/></material>
     </visual>
     <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(12-02 Isaac 6.0.1 검증) — 아주 작은 값을 둔다 -->
     <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
@@ -641,7 +663,7 @@
   <visual>
     <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
     <geometry><box size="0.040 0.040 ${arm_rest_h}"/></geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
@@ -667,7 +689,7 @@
   <visual>
     <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
     <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
-    <material name="silver"/>
+    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
@@ -716,18 +738,20 @@
 <!-- ── 2026-12-02 마스트 기둥·손잡이 하우징·손잡이 ───────────────────────
      기둥 앞뒤 위치는 camera_x 실측(카메라 중심 base_link -0.379)에서 D455 두께 26 mm 를 더해
      앞면 -0.392, 뒷면 -0.432 로 잡았다(옛 메시 기둥 위치와 일치). 단면 40 x 40, 가운데선 위.
-     기둥 윗끝 1.30 m 는 추정 [미측정].
+     기둥 윗끝 1.155 m = CAD 윗마개(1.206)를 D455 실측 높이(0.978, CAD 1.029)에 맞춰 51 mm 내린 값.
+     사용자 기억 "기둥 전체 1.17 m"(12-04)와 15 mm 차이 [미측정].
      손잡이 = handle.ver5.stl(12-02 사용자 설계 파일, mm). 세운 고리·굵은 막대 위, 목은 수평 —
      STL 머리 축이 막대에 대해 24.4 도 꺾여 있어 rpy (90°, -24.4°, 0) 로 세우면 막대가 뒤로 24.8 도 내려간다(사진과 일치).
-     사용자 실측(12-02): 손잡이 윗면 지면 1.17 m, 기둥 뒷면 -> 손잡이 끝 210 mm.
-     리니어 모터로 위아래 움직이지만 지금 높이로 고정(사용자 결정).
+     사용자 실측(12-02): 기둥 뒷면 -> 손잡이 끝 210 mm(CAD 218 mm). 함께 잰 1.17 m 는 손잡이 윗면이 아니라
+     기둥 전체 높이로 보여(사용자 12-04) 손잡이 윗면은 CAD 위치 1.056 m 로 둔다.
+     손잡이만 리니어 모터로 위아래 움직이고 D455 는 기둥에 고정(사용자 12-04). URDF 는 CAD 높이 한 곳으로 고정.
      하우징 = 기둥 뒷면 ~ 손잡이 목 끝(51 mm) 을 채우는 박스. 좌우 110·높이 140 mm·손잡이 좌우 -36 mm 는
      사진에서 읽은 추정 [미측정]. -->
 <xacro:property name="mast_front_x" value="-0.392" />
 <xacro:property name="mast_back_x" value="-0.432" />
 <xacro:property name="mast_side" value="0.040" />
-<xacro:property name="mast_top_z" value="1.30" />
-<xacro:property name="handle_top_z" value="1.17" />
+<xacro:property name="mast_top_z" value="1.155" />
+<xacro:property name="handle_top_z" value="1.056" />
 <xacro:property name="handle_reach" value="0.210" />
 <xacro:property name="handle_y" value="-0.036" />
 <!-- handle_ver5.stl 을 rpy 로 돌린 뒤의 범위(m): 뒤 끝 x -0.115, 목 끝 x +0.044, 맨 위 z +0.014 -->
@@ -741,7 +765,16 @@
 <xacro:property name="housing_h" value="0.140" />
 
 <link name="mast_link">
+  <xacro:unless value="${use_cad}">
   <xacro:frame_box x="0" y="0" z="${(mast_top_z - body_top_z)/2}" sx="${mast_side}" sy="${mast_side}" sz="${mast_top_z - body_top_z}"/>
+  </xacro:unless>
+  <xacro:if value="${use_cad}">
+    <xacro:cad_visual name="mast" mat="cad_white" rgb="0.90 0.90 0.90"/>
+    <collision>
+      <origin xyz="0 0 ${(mast_top_z - body_top_z)/2}" rpy="0 0 0"/>
+      <geometry><box size="${mast_side} ${mast_side} ${mast_top_z - body_top_z}"/></geometry>
+    </collision>
+  </xacro:if>
   <inertial>
     <origin xyz="0 0 ${(mast_top_z - body_top_z)/2}"/>
     <mass value="${mast_mass}"/>
@@ -758,11 +791,13 @@
 
 <!-- 하우징: 기둥을 감싸며 손잡이 목까지. 원점 = 박스 가운데 -->
 <link name="handle_housing_link">
+  <xacro:unless value="${use_cad}">
   <visual>
     <origin xyz="0 0 0" rpy="0 0 0"/>
     <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
     <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
   </visual>
+  </xacro:unless>
   <collision>
     <origin xyz="0 0 0" rpy="0 0 0"/>
     <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
@@ -782,11 +817,16 @@
 </joint>
 
 <link name="handle_link">
+  <xacro:if value="${use_cad}">
+    <xacro:cad_visual name="handle" mat="cad_white" rgb="0.90 0.90 0.90"/>
+  </xacro:if>
+  <xacro:unless value="${use_cad}">
   <visual>
     <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
     <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>
     <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
   </visual>
+  </xacro:unless>
   <collision>
     <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
     <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>

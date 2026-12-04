@@ -69,6 +69,11 @@
     </joint>
 
     <link name="${prefix}link2">
+      <xacro:if value="${use_cad}">
+        <xacro:cad_visual name="arm_link2_servo" mat="cad_servo" rgb="0.12 0.12 0.12"/>
+        <xacro:cad_visual name="arm_link2_horn" mat="cad_servo" rgb="0.12 0.12 0.12"/>
+      </xacro:if>
+      <xacro:unless value="${use_cad}">
       <visual>
         <origin xyz="0 0 0.019" rpy="0 0 0"/>
         <geometry>
@@ -78,6 +83,7 @@
           <color rgba="0.2 0.2 0.2 1"/>
         </material>
       </visual>
+      </xacro:unless>
 
       <collision>
         <origin xyz="0 0 0.019" rpy="0 0 0"/>
@@ -105,24 +111,34 @@
     </joint>
 
     <link name="${prefix}link3">
+      <xacro:if value="${use_cad}">
+        <xacro:cad_visual name="arm_link3_bar" mat="cad_white" rgb="0.90 0.90 0.90"/>
+        <xacro:cad_visual name="arm_link3_servo" mat="cad_servo" rgb="0.12 0.12 0.12"/>
+      </xacro:if>
      <!-- 12번 모터 + 마운트 자리 (11-25 부터 마운트는 상완 링크와 일체형) -->
+        <xacro:unless value="${use_cad}">
         <visual>
           <origin xyz="0 0 -0.002" rpy="0 0 0"/>
           <geometry><box size="0.040 0.052 0.028"/></geometry>
           <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
         </visual>
+        </xacro:unless>
         <!-- 상완 링크 (세로, 11-25 일체형 337 mm — 12·13번 마운트 포함). 두 축 가운데에 둔다 -->
+        <xacro:unless value="${use_cad}">
         <visual>
           <origin xyz="0 0 ${upper_arm_dz/2}" rpy="0 0 0"/>
           <geometry><box size="${strut_t} ${strut_w} ${upper_link_len}"/></geometry>
           <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
         </visual>
+        </xacro:unless>
         <!-- 13번 모터 + 마운트 자리 — 24mm 꺾임(11-25 일체형에도 그대로) -->
+        <xacro:unless value="${use_cad}">
         <visual>
           <origin xyz="0.018 0 ${upper_arm_dz + 0.0017}" rpy="0 0 0"/>
           <geometry><box size="0.060 0.052 0.046"/></geometry>
           <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
         </visual>
+        </xacro:unless>
 
         <collision>
           <origin xyz="0 0 -0.004" rpy="0 0 0"/>
@@ -157,24 +173,34 @@
     </joint>
 
     <link name="${prefix}link4">
+      <xacro:if value="${use_cad}">
+        <xacro:cad_visual name="arm_link4_bar" mat="cad_white" rgb="0.90 0.90 0.90"/>
+        <xacro:cad_visual name="arm_link4_servo" mat="cad_servo" rgb="0.12 0.12 0.12"/>
+      </xacro:if>
      <!-- 13번 모터 + 마운트 자리 (11-25 부터 마운트는 전완 링크와 일체형) -->
+        <xacro:unless value="${use_cad}">
         <visual>
           <origin xyz="0.004 0 0" rpy="0 0 0"/>
           <geometry><box size="0.048 0.053 0.040"/></geometry>
           <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
         </visual>
+        </xacro:unless>
         <!-- 전완 링크 (가로, 11-25 일체형 340 mm — 13·14번 마운트 포함). 두 축 가운데에 둔다 -->
+        <xacro:unless value="${use_cad}">
         <visual>
           <origin xyz="${forearm_len/2} 0 0" rpy="0 0 0"/>
           <geometry><box size="${forearm_link_len} ${strut_w} ${strut_t}"/></geometry>
           <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
         </visual>
+        </xacro:unless>
         <!-- 14번 모터 + 마운트 자리 -->
+        <xacro:unless value="${use_cad}">
         <visual>
           <origin xyz="${forearm_len - 0.008} 0 0" rpy="0 0 0"/>
           <geometry><box size="0.062 0.040 0.048"/></geometry>
           <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
         </visual>
+        </xacro:unless>
 
         <collision>
           <origin xyz="0.004 0 0" rpy="0 0 0"/>
@@ -211,6 +237,11 @@
          실물(그리퍼 제거)과 다르다. 손목 서보 + 마운트만 박스로 대체한다.
          마운트 실측 앞뒤 28 x 가로 41 x 세로 46 mm (2026-10-15). 모터축 0 에서 막대 시작 28 까지를 채운다. -->
     <link name="${prefix}link5">
+      <xacro:if value="${use_cad}">
+        <xacro:cad_visual name="arm_link5_gripper" mat="cad_gripper" rgb="0.85 0.85 0.85"/>
+        <xacro:cad_visual name="arm_link5_astra" mat="cad_astra" rgb="0.88 0.88 0.88"/>
+      </xacro:if>
+      <xacro:unless value="${use_cad}">
       <visual>
         <origin xyz="0.014 0 0" rpy="0 0 0"/>
         <geometry>
@@ -220,6 +251,7 @@
           <color rgba="0.2 0.2 0.2 1"/>
         </material>
       </visual>
+      </xacro:unless>
 
       <collision>
         <origin xyz="0.014 0 0" rpy="0 0 0"/>
@@ -250,6 +282,7 @@
       <!-- visual 은 실제 CAD 메시. 끝으로 갈수록 좁아지는 테이퍼가 그대로 나온다.
            STL 은 길이축이 Y 라서 Z 축으로 -90 도 돌려 X(앞) 와 맞춘다.
            STL 원점 = 모터축이므로 tool_joint 를 0 으로 두고 그대로 얹는다. -->
+      <xacro:unless value="${use_cad}">
       <visual>
         <origin xyz="-0.092 0 -0.00035" rpy="0 0 ${-pi/2}"/>
         <geometry>
@@ -259,6 +292,7 @@
           <color rgba="0.92 0.92 0.92 1"/>
         </material>
       </visual>
+      </xacro:unless>
 
       <!-- collision 은 4 단 박스. STL 구간별 최대폭 + 1 mm 여유로 잡았다.
            메시로 하면 삼각형 892 개를 매번 검사해 느리다. 박스는 빠르고 보수적이다.
@@ -317,6 +351,7 @@
     </joint>
 
     <link name="${prefix}camera_link">
+      <xacro:unless value="${use_cad}">
       <visual>
         <origin xyz="0 0 0" rpy="0 0 0"/>
         <geometry>
@@ -326,6 +361,7 @@
           <color rgba="0.93 0.93 0.93 1.0"/>
         </material>
       </visual>
+      </xacro:unless>
 
       <collision>
         <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -377,15 +413,6 @@
     </joint>
 
     <link name="${prefix}end_effector_link">
-      <visual>
-        <origin xyz="0 0 0" rpy="0 0 0"/>
-        <geometry>
-          <box size="0.01 0.01 0.01" />
-        </geometry>
-        <material name="red">
-          <color rgba="1.0 0.0 0.0 1"/>
-        </material>
-      </visual>
       <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡아 팔 끝이 1 kg 무거워졌다(12-02 Isaac 6.0.1) -->
       <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
     </link>
