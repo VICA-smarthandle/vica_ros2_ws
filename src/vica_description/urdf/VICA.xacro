@@ -59,20 +59,28 @@
 <xacro:property name="cad_arm" value="${use_cad in (True, 'true', 1, '1') or 'arm' in str(cad_parts_list).split(',')}" />
 <xacro:property name="cad_mast" value="${use_cad in (True, 'true', 1, '1') or 'mast' in str(cad_parts_list).split(',')}" />
 <xacro:property name="cad_covers" value="${use_cad in (True, 'true', 1, '1') or 'covers' in str(cad_parts_list).split(',')}" />
-<xacro:macro name="cad_visual" params="name mat rgb">
+<xacro:macro name="cad_visual" params="name mat rgb z:=0">
   <visual name="cad_${name}">
-    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <origin xyz="0 0 ${z}" rpy="0 0 0"/>
     <geometry><mesh filename="package://vica_description/meshes/cad/${name}.stl" scale="0.001 0.001 0.001"/></geometry>
     <material name="${mat}"><color rgba="${rgb} 1.0"/></material>
   </visual>
 </xacro:macro>
 <!-- Measured heights from the ground-aligned base_footprint. -->
-<!-- base_link=0.190, laser_frame=0.382, camera_link=0.320 [m] -->
-<!-- 이 값을 바꾸면 base_link/laser_frame 메시(visual·collision 4곳)만 따라온다.
-     구동륜·캐스터 메시는 joint z(-0.125)와 visual z(+0.084)에 이 값을 별도로
-     인코딩하고 있어 함께 손봐야 한다. -->
+<!-- base_link=0.065(구동륜 축), laser_frame=0.382, camera_link=0.978 [m] -->
+<!-- ── 2026-12-04 base_link 원점을 구동륜 축 중심(지면 0.065 = 바퀴 반지름)으로 내린다(사용자 결정) ──
+     x 는 2026-09-15 에 이미 구동륜 축으로 옮겼고, 이번에 z 도 축 높이로 맞춘다.
+     base_footprint 와 모든 센서·바퀴·부품의 **지면 위치는 그대로**다. base_link 프레임만 0.125 m 내려간다.
+     Nav2·EKF·pointcloud_to_laserscan 은 base_footprint 기준이라 영향이 없다.
+     높이는 지면 값(실측)을 적고 joint 에서 base_link_height 를 뺀다.
+     STL(base_link.stl·lidar_base.stl·lidar_1.stl·cad/wheel_covers.stl)과 CAD 관성 원점은
+     옛 base_link 높이(legacy_base_z 0.19) 기준으로 만들어져 있어, 그 원점 계산에만 legacy_base_z 를 쓴다.
+     body_center_z 는 STL 원점이 옛 base_link 보다 얼마나 아래인지다(지면 0.149). -->
 <xacro:property name="body_center_z" value="0.041" />
-<xacro:property name="base_link_height" value="0.19" />
+<xacro:property name="wheel_radius" value="0.065" />
+<!-- = wheel_radius. 계약 시험(test_slice_height_contract)이 이 값을 숫자로 읽으므로 식이 아니라 숫자로 둔다 -->
+<xacro:property name="base_link_height" value="0.065" />
+<xacro:property name="legacy_base_z" value="0.19" />
 
 <!-- ── 2026-09-15 base_link 원점을 차체 중심에서 구동륜 축으로 옮긴다 ──────────
      이 로봇은 차동구동이라 **실제 회전 중심은 구동륜 축 중점**이다. 그런데
@@ -112,7 +120,9 @@
      그대로 두어야 다음 사람이 줄자와 대조할 수 있다. -->
 <xacro:property name="laser_x" value="0.185" />
 <xacro:property name="laser_y" value="0.0" />
-<xacro:property name="laser_z" value="0.192" />
+<!-- 지면 0.382 m (2026-12-04 까지는 옛 base_link 0.19 기준 laser_z 0.192 로 적었다) -->
+<xacro:property name="laser_height" value="0.382" />
+<xacro:property name="laser_z" value="${laser_height - base_link_height}" />
 <!-- 라이다 yaw (2026-11-01 실측). 스캔 0° 방향이 차체 정면보다 1.98° 오른쪽(시계 방향)이다.
        방법 2 (진행 방향 기준, 이 값): teleop 명령 w=0 맨바닥 전진 2·후진 2 (4.3~5.3 m) 진행각
          +2.04/+1.96/+1.99/+1.94° → yaw −1.98 ± 0.02°, 미끄럼 +0.02° (bag 1101_160605_laser_yaw_drive)
@@ -164,8 +174,11 @@
      2026-10-24 재측정: 지면 0.978 m (scripts/vica_camera_pitch.py 6장 x 4회, 평면 두께 8 mm,
      줄자 0.98 m 와 일치). URDF 1.045 보다 6.7 cm 낮아 깊이 띠가 실제로는 0.233~0.983 m 였다.
      camera_z = 0.978 - base_link 0.190 = 0.788. 같은 측정의 기울기 잔여 +0.22 도는 0.5 도 안이라
-     camera_pitch 는 그대로 둔다. -->
-<xacro:property name="camera_z" value="0.788" />
+     camera_pitch 는 그대로 둔다.
+     2026-12-04 base_link 를 구동륜 축(지면 0.065)으로 내리면서 지면 높이 0.978 을 그대로 적고
+     joint 값은 0.978 - 0.065 = 0.913 이 된다(실측은 바뀌지 않았다). -->
+<xacro:property name="camera_height" value="0.978" />
+<xacro:property name="camera_z" value="${camera_height - base_link_height}" />
 <!-- 2026-08-29 저녁 실측: 마스트가 위로 3.0도 들려 있다(pitch 음수).
      재는 법 - 깊이 포인트클라우드에서 바닥 평면을 RANSAC 으로 찾아
      그 법선의 앞뒤 성분을 읽었다(평면 두께 9 mm, 점 9,000개).
@@ -255,7 +268,7 @@
 
 <link name="base_link">
   <inertial>
-    <origin xyz="${0.004031215194176557 - axle_offset_x} 3.002726997808124e-17 0.03506562657816282" rpy="0 0 0"/>
+    <origin xyz="${0.004031215194176557 - axle_offset_x} 3.002726997808124e-17 ${0.03506562657816282 + legacy_base_z - base_link_height}" rpy="0 0 0"/>
     <!-- 2026-12-02 CAD 90.85 kg -> 실제 무게 맞춤(base_mass, 아래 계산). 관성은 같은 비율로 줄인 근사. -->
     <mass value="${base_mass}"/>
     <inertia ixx="${2.402108 * base_mass_scale}" iyy="${3.622523 * base_mass_scale}" izz="${4.166828 * base_mass_scale}" ixy="0.0" iyz="-0.0" ixz="${0.343284 * base_mass_scale}"/>
@@ -285,7 +298,7 @@
     <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <visual>
-    <origin xyz="${-axle_offset_x} 0 -${body_center_z}" rpy="0 0 0"/>
+    <origin xyz="${-axle_offset_x} 0 ${legacy_base_z - body_center_z - base_link_height}" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_base.stl" scale="0.001 0.001 0.001"/>
     </geometry>
@@ -308,7 +321,8 @@
   <xacro:wheel_cover sgn="1"/>
   <xacro:wheel_cover sgn="-1"/>
   <xacro:if value="${cad_covers}">
-    <xacro:cad_visual name="wheel_covers" mat="vica_white" rgb="0.90 0.90 0.90"/>
+    <!-- wheel_covers.stl 은 옛 base_link(지면 0.19) 좌표로 잘라 둔 메시다 -->
+    <xacro:cad_visual name="wheel_covers" mat="vica_white" rgb="0.90 0.90 0.90" z="${legacy_base_z - base_link_height}"/>
   </xacro:if>
 </link>
 
@@ -450,14 +464,14 @@
     <inertia ixx="5.9e-05" iyy="5.9e-05" izz="0.000105" ixy="0.0" iyz="-0.0" ixz="-0.0"/>
   </inertial>
   <visual>
-    <origin xyz="-0.185 -0.0 ${-(laser_z + body_center_z)}" rpy="0 0 0"/>
+    <origin xyz="-0.185 -0.0 ${legacy_base_z - body_center_z - laser_height}" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
     <material name="sensor_black"><color rgba="0.05 0.05 0.05 1.0"/></material>
   </visual>
   <collision>
-    <origin xyz="-0.185 -0.0 ${-(laser_z + body_center_z)}" rpy="0 0 0"/>
+    <origin xyz="-0.185 -0.0 ${legacy_base_z - body_center_z - laser_height}" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
@@ -486,7 +500,7 @@
 </link>
 
 <joint name="left_wheel_joint" type="continuous">
-  <origin xyz="${0.154 - axle_offset_x} ${wheel_y} -0.125" rpy="0 0 0"/>
+  <origin xyz="${0.154 - axle_offset_x} ${wheel_y} ${wheel_radius - base_link_height}" rpy="0 0 0"/>
   <parent link="base_link"/>
   <child link="left_wheel_1"/>
   <axis xyz="0.0 1.0 0.0"/>
@@ -494,7 +508,7 @@
 </joint>
 
 <joint name="right_wheel_joint" type="continuous">
-  <origin xyz="${0.154 - axle_offset_x} ${-wheel_y} -0.125" rpy="0 0 0"/>
+  <origin xyz="${0.154 - axle_offset_x} ${-wheel_y} ${wheel_radius - base_link_height}" rpy="0 0 0"/>
   <parent link="base_link"/>
   <child link="right_wheel_1"/>
   <axis xyz="0.0 1.0 0.0"/>
@@ -516,14 +530,14 @@
 </joint>
 
 <joint name="front_right_caster_steer_joint" type="continuous">
-  <origin xyz="${-0.222 - axle_offset_x} ${-caster_steer_y} -0.0825" rpy="0 0 0"/>
+  <origin xyz="${-0.222 - axle_offset_x} ${-caster_steer_y} ${0.1075 - base_link_height}" rpy="0 0 0"/>  <!-- steer 축 지면 0.1075 -->
   <parent link="base_link"/>
   <child link="front_right_caster_steer_1"/>
   <axis xyz="0.0 0.0 -1.0"/>
 </joint>
 
 <joint name="front_left_caster_steer_joint" type="continuous">
-  <origin xyz="${-0.222 - axle_offset_x} ${caster_steer_y} -0.0825" rpy="0 0 0"/>
+  <origin xyz="${-0.222 - axle_offset_x} ${caster_steer_y} ${0.1075 - base_link_height}" rpy="0 0 0"/>  <!-- steer 축 지면 0.1075 -->
   <parent link="base_link"/>
   <child link="front_left_caster_steer_1"/>
   <axis xyz="0.0 0.0 -1.0"/>

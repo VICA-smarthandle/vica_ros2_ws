@@ -75,11 +75,12 @@ def _robot_top_from_floor():
             z = struct.unpack('<f', data[off:off + 4])[0]
             max_z = max(max_z, z * STL_SCALE)
     # collision origin이 xyz="0 0 -body_center_z"이므로 STL z에서 그만큼 내려간
-    # 값이 base_link 좌표다. 바닥 기준으로 환산하려면 base_link_height를 더한다.
+    # 값이 옛 base_link(지면 0.19) 좌표다. 2026-12-04 base_link를 바퀴 축(0.065)으로
+    # 내리면서 이 STL은 legacy_base_z 기준으로 놓인다. 바닥 기준은 legacy_base_z를 더한다.
     return (
         max_z
         - _xacro_property('body_center_z')
-        + _xacro_property('base_link_height')
+        + _xacro_property('legacy_base_z')
     )
 
 
