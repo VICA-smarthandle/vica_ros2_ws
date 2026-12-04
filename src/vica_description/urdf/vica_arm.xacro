@@ -38,9 +38,7 @@
         <geometry>
           <mesh filename="${meshes_file_direction}/link1.stl" scale="0.001 0.001 0.001"/>
         </geometry>
-        <material name="grey">
-          <color rgba="0.2 0.2 0.2 1"/>
-        </material>
+        <material name="arm_servo"><color rgba="0.12 0.12 0.12 1.0"/></material>
       </visual>
 
       <collision>
@@ -71,7 +69,7 @@
     <link name="${prefix}link2">
       <xacro:if value="${cad_arm}">
         <xacro:cad_visual name="arm_link2_servo" mat="cad_servo" rgb="0.12 0.12 0.12"/>
-        <xacro:cad_visual name="arm_link2_horn" mat="cad_servo" rgb="0.12 0.12 0.12"/>
+        <xacro:cad_visual name="arm_link2_horn" mat="vica_white" rgb="0.90 0.90 0.90"/>
       </xacro:if>
       <xacro:unless value="${cad_arm}">
       <visual>
@@ -79,9 +77,7 @@
         <geometry>
           <mesh filename="${meshes_file_direction}/link2.stl" scale="0.001 0.001 0.001"/>
         </geometry>
-        <material name="grey">
-          <color rgba="0.2 0.2 0.2 1"/>
-        </material>
+        <material name="arm_servo"><color rgba="0.12 0.12 0.12 1.0"/></material>
       </visual>
       </xacro:unless>
 
@@ -112,7 +108,7 @@
 
     <link name="${prefix}link3">
       <xacro:if value="${cad_arm}">
-        <xacro:cad_visual name="arm_link3_bar" mat="cad_white" rgb="0.90 0.90 0.90"/>
+        <xacro:cad_visual name="arm_link3_bar" mat="vica_white" rgb="0.90 0.90 0.90"/>
         <xacro:cad_visual name="arm_link3_servo" mat="cad_servo" rgb="0.12 0.12 0.12"/>
       </xacro:if>
      <!-- 12번 모터 + 마운트 자리 (11-25 부터 마운트는 상완 링크와 일체형) -->
@@ -120,7 +116,7 @@
         <visual>
           <origin xyz="0 0 -0.002" rpy="0 0 0"/>
           <geometry><box size="0.040 0.052 0.028"/></geometry>
-          <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
+          <material name="arm_servo"><color rgba="0.12 0.12 0.12 1.0"/></material>
         </visual>
         </xacro:unless>
         <!-- 상완 링크 (세로, 11-25 일체형 337 mm — 12·13번 마운트 포함). 두 축 가운데에 둔다 -->
@@ -128,7 +124,7 @@
         <visual>
           <origin xyz="0 0 ${upper_arm_dz/2}" rpy="0 0 0"/>
           <geometry><box size="${strut_t} ${strut_w} ${upper_link_len}"/></geometry>
-          <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+          <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
         </visual>
         </xacro:unless>
         <!-- 13번 모터 + 마운트 자리 — 24mm 꺾임(11-25 일체형에도 그대로) -->
@@ -136,7 +132,7 @@
         <visual>
           <origin xyz="0.018 0 ${upper_arm_dz + 0.0017}" rpy="0 0 0"/>
           <geometry><box size="0.060 0.052 0.046"/></geometry>
-          <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
+          <material name="arm_servo"><color rgba="0.12 0.12 0.12 1.0"/></material>
         </visual>
         </xacro:unless>
 
@@ -174,7 +170,7 @@
 
     <link name="${prefix}link4">
       <xacro:if value="${cad_arm}">
-        <xacro:cad_visual name="arm_link4_bar" mat="cad_white" rgb="0.90 0.90 0.90"/>
+        <xacro:cad_visual name="arm_link4_bar" mat="vica_white" rgb="0.90 0.90 0.90"/>
         <xacro:cad_visual name="arm_link4_servo" mat="cad_servo" rgb="0.12 0.12 0.12"/>
       </xacro:if>
      <!-- 13번 모터 + 마운트 자리 (11-25 부터 마운트는 전완 링크와 일체형) -->
@@ -182,7 +178,7 @@
         <visual>
           <origin xyz="0.004 0 0" rpy="0 0 0"/>
           <geometry><box size="0.048 0.053 0.040"/></geometry>
-          <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
+          <material name="arm_servo"><color rgba="0.12 0.12 0.12 1.0"/></material>
         </visual>
         </xacro:unless>
         <!-- 전완 링크 (가로, 11-25 일체형 340 mm — 13·14번 마운트 포함). 두 축 가운데에 둔다 -->
@@ -190,7 +186,7 @@
         <visual>
           <origin xyz="${forearm_len/2} 0 0" rpy="0 0 0"/>
           <geometry><box size="${forearm_link_len} ${strut_w} ${strut_t}"/></geometry>
-          <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+          <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
         </visual>
         </xacro:unless>
         <!-- 14번 모터 + 마운트 자리 -->
@@ -198,7 +194,7 @@
         <visual>
           <origin xyz="${forearm_len - 0.008} 0 0" rpy="0 0 0"/>
           <geometry><box size="0.062 0.040 0.048"/></geometry>
-          <material name="grey"><color rgba="0.2 0.2 0.2 1"/></material>
+          <material name="arm_servo"><color rgba="0.12 0.12 0.12 1.0"/></material>
         </visual>
         </xacro:unless>
 
@@ -247,9 +243,7 @@
         <geometry>
           <box size="0.028 0.041 0.046"/>
         </geometry>
-        <material name="grey">
-          <color rgba="0.2 0.2 0.2 1"/>
-        </material>
+        <material name="arm_servo"><color rgba="0.12 0.12 0.12 1.0"/></material>
       </visual>
       </xacro:unless>
 
@@ -288,9 +282,7 @@
         <geometry>
           <mesh filename="${meshes_file_direction}/fr12_h104_tool.stl" scale="0.001 0.001 0.001"/>
         </geometry>
-        <material name="tool_white">
-          <color rgba="0.92 0.92 0.92 1"/>
-        </material>
+        <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
       </visual>
       </xacro:unless>
 
@@ -357,9 +349,7 @@
         <geometry>
           <box size="0.038 0.090 0.024"/>
         </geometry>
-        <material name="vica_print">
-          <color rgba="0.93 0.93 0.93 1.0"/>
-        </material>
+        <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
       </visual>
       </xacro:unless>
 

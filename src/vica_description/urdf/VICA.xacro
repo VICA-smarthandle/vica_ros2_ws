@@ -238,7 +238,7 @@
   <visual>
     <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
-    <material name="cad_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   </xacro:unless>
   <collision>
@@ -282,14 +282,14 @@
     <geometry>
       <box size="${body_front_x - body_rear_x} ${body_width} ${body_top_z - body_z_bottom}"/>
     </geometry>
-    <material name="cad_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <visual>
     <origin xyz="${-axle_offset_x} 0 -${body_center_z}" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_base.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="cad_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="${(body_front_x + body_rear_x)/2} 0 ${(body_z_bottom + body_top_z)/2 - base_link_height}" rpy="0 0 0"/>
@@ -308,7 +308,7 @@
   <xacro:wheel_cover sgn="1"/>
   <xacro:wheel_cover sgn="-1"/>
   <xacro:if value="${cad_covers}">
-    <xacro:cad_visual name="wheel_covers" mat="cad_white" rgb="0.90 0.90 0.90"/>
+    <xacro:cad_visual name="wheel_covers" mat="vica_white" rgb="0.90 0.90 0.90"/>
   </xacro:if>
 </link>
 
@@ -323,7 +323,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/left_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
@@ -346,7 +346,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/right_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
@@ -368,7 +368,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_left_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
@@ -390,7 +390,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_right_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
@@ -412,7 +412,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_right_caster_steer_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0.222 ${caster_steer_y} 0.0415" rpy="0 0 0"/>
@@ -433,7 +433,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_left_caster_steer_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0.222 ${-caster_steer_y} 0.0415" rpy="0 0 0"/>
@@ -454,7 +454,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="sensor_black"><color rgba="0.05 0.05 0.05 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="-0.185 -0.0 ${-(laser_z + body_center_z)}" rpy="0 0 0"/>
@@ -633,7 +633,7 @@
   <visual>
     <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
     <geometry><box size="${arm_pillar_x} ${arm_pillar_y} ${arm_pillar_h}"/></geometry>
-    <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
@@ -670,7 +670,7 @@
   <visual>
     <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
     <geometry><box size="0.040 0.040 ${arm_rest_h}"/></geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
@@ -696,7 +696,7 @@
   <visual>
     <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
     <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
-    <material name="silver"><color rgba="0.70 0.70 0.70 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
@@ -776,7 +776,7 @@
   <xacro:frame_box x="0" y="0" z="${(mast_top_z - body_top_z)/2}" sx="${mast_side}" sy="${mast_side}" sz="${mast_top_z - body_top_z}"/>
   </xacro:unless>
   <xacro:if value="${cad_mast}">
-    <xacro:cad_visual name="mast" mat="cad_white" rgb="0.90 0.90 0.90"/>
+    <xacro:cad_visual name="mast" mat="vica_white" rgb="0.90 0.90 0.90"/>
     <collision>
       <origin xyz="0 0 ${(mast_top_z - body_top_z)/2}" rpy="0 0 0"/>
       <geometry><box size="${mast_side} ${mast_side} ${mast_top_z - body_top_z}"/></geometry>
@@ -802,7 +802,7 @@
   <visual>
     <origin xyz="0 0 0" rpy="0 0 0"/>
     <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
-    <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   </xacro:unless>
   <collision>
@@ -825,13 +825,13 @@
 
 <link name="handle_link">
   <xacro:if value="${cad_mast}">
-    <xacro:cad_visual name="handle" mat="cad_white" rgb="0.90 0.90 0.90"/>
+    <xacro:cad_visual name="handle" mat="vica_white" rgb="0.90 0.90 0.90"/>
   </xacro:if>
   <xacro:unless value="${cad_mast}">
   <visual>
     <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
     <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>
-    <material name="vica_print"><color rgba="0.93 0.93 0.93 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   </xacro:unless>
   <collision>
@@ -870,7 +870,7 @@
   <visual>
     <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
     <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
-    <material name="cargo_grey"><color rgba="0.45 0.45 0.45 1.0"/></material>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
