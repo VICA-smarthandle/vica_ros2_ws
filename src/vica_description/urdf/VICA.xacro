@@ -111,10 +111,9 @@
      footprint 앞단을 함께 키워야 한다(같은 문서 §6.6 주의). -->
 <!-- 2026-12-02 사용자 실측(ultrasonic 그림): 차체 610 x 400 mm 모서리에서 센서 중심까지 앞·뒷면 90 mm,
      옆면 60 mm 안쪽, 높이 전부 지면 90 mm. -> 앞·뒤 y = 0.200 - 0.090 = ±0.110, z = 0.090 - 0.190 = -0.100.
-     (08-31 값 107 mm·91.3 mm 에서 3 mm·1.3 mm 차) -->
-<xacro:property name="usonic_x" value="0.305" />
-<xacro:property name="usonic_y" value="0.110" />
-<xacro:property name="usonic_z" value="-0.100" />
+     (08-31 값 107 mm·91.3 mm 에서 3 mm·1.3 mm 차)
+     2026-12-04: 8곳 모두 하드웨어 CAD 값으로 바꿨다(사용자 확인 "캐드가 정확한거 맞아요").
+     값은 아래 "초음파 8개" 표에 있다. 위 기록은 이력으로 남긴다. -->
 <!-- 2026-08-24 줄자 실측으로 확정. 앞서 있던 1075 mm 는 2026-08-18 이설 때 넣은
      설계값이었고 한 번도 재본 적이 없었다. 이번 재부착으로 실제 높이가 바뀌었다.
      바닥에서 카메라 몸체 중앙까지 실측 910 mm (D455 는 렌즈가 몸체 중앙 높이에
@@ -410,11 +409,14 @@
 </link>
 
 <link name="camera_link">
-  <!-- D455 visual placeholder: 26 x 124 x 29 mm -->
+  <!-- D455 겉모양: Intel realsense2_description 의 d455.stl (Apache-2.0, meshes/d455.stl.LICENSE).
+       camera_link = 몸체 중앙(= 렌즈 중심 높이, camera_z 주석). 메시 원점은 앞판이라
+       몸체 두께 26 mm 의 절반만큼 앞으로 민다. rpy 는 Intel xacro 와 같다.
+       예전 상자(26 x 124 x 29 mm, 중앙 정렬)와 같은 자리를 차지한다. -->
   <visual name="d455_body">
-    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <origin xyz="0.013 0 0" rpy="${pi/2} 0 ${pi/2}"/>
     <geometry>
-      <box size="0.026 0.124 0.029"/>
+      <mesh filename="package://vica_description/meshes/d455.stl" scale="0.001 0.001 0.001"/>
     </geometry>
     <material name="silver"/>
   </visual>
@@ -473,87 +475,59 @@
   <child link="laser_frame"/>
 </joint>
 
-<!-- 초음파: 빔 축 = +x(전방), 수평. Range 메시지의 부채꼴이 이 frame 에서 그려진다.
+<!-- 초음파 8개 (DYP-A22). 2026-12-04 하드웨어 CAD 값(사용자 확인 "캐드가 정확한거 맞아요").
+     링크 원점 = CAD 의 센서 점(진동자, 측정 원점). 빔 축 = +x, 수평. Range 부채꼴이 이 frame 에서 그려진다.
+     x 는 구동륜 축(base_link 원점) 기준, y 는 왼쪽 +, h 는 지면 높이 [m], yaw 는 센서가 보는 방향 [도].
+     link 이름은 user_guidance.yaml 의 ultrasonic_frame_ids 와 같아야 한다 - 바꾸지 말 것.
+     원자료: CAD 순기구학 비교(fk_compare, 12-04). 이전 값: 08-31 앞 2개, 09-23 추정 6개, 12-02 줄자.
 
-     visual 은 DYP-A22 일반 규격(방수 원통형)을 옮긴 것이다. 2026-09-02 추가.
-     [미검증] 실물을 재서 넣은 값이 아니다. 줄자로 확인하면 아래 두 값만 고친다.
-
-     링크 원점은 **센서 앞면**(측정 원점)이고 몸체는 그 뒤로 뻗는다. 그래서
-     원통 중심을 길이의 절반만큼 -x 로 물린다. 이걸 빼먹으면 실물보다 20 mm
-     앞으로 튀어나온 것처럼 그려져, 범퍼 앞면(usonic_x 0.305)과의 관계를 눈으로
-     확인할 때 잘못 읽게 된다.
-
-     URDF cylinder 의 축은 z 다. 빔 축 +x 에 맞추려면 y 로 90도 눕힌다.
-
-     collision 은 넣지 않는다. 주행 충돌 판정은 nav2 footprint 가 하고 URDF
-     collision 은 거기에 관여하지 않는다. 시각 확인이 목적이므로 보이는 것만 둔다. -->
-<xacro:property name="usonic_diameter" value="0.022" />
-<xacro:property name="usonic_length" value="0.020" />
-
-<xacro:macro name="usonic_visual">
-  <visual name="dyp_a22_body">
-    <origin xyz="${-usonic_length/2} 0 0" rpy="0 ${pi/2} 0"/>
-    <geometry>
-      <cylinder radius="${usonic_diameter/2}" length="${usonic_length}"/>
-    </geometry>
-    <material name="silver"/>
-  </visual>
-  <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(12-02 Isaac 6.0.1 검증) — 아주 작은 값을 둔다 -->
-  <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
-</xacro:macro>
-
-<link name="usonic_front_left">
-  <xacro:usonic_visual/>
-</link>
-<joint name="usonic_front_left_joint" type="fixed">
-  <origin xyz="${usonic_x - axle_offset_x} ${usonic_y} ${usonic_z}" rpy="0 0 0"/>
-  <parent link="base_link"/>
-  <child link="usonic_front_left"/>
-</joint>
-
-<link name="usonic_front_right">
-  <xacro:usonic_visual/>
-</link>
-<joint name="usonic_front_right_joint" type="fixed">
-  <origin xyz="${usonic_x - axle_offset_x} ${-usonic_y} ${usonic_z}" rpy="0 0 0"/>
-  <parent link="base_link"/>
-  <child link="usonic_front_right"/>
-</joint>
-
-<!-- ── 2026-09-23 초음파 6개 추가 → 8개 배치 (자리↔주소 실측표: devlog/2026-09-22-esp32-스마트핸들-이식.md) ──
-     2026-12-02 사용자 실측으로 바꿨다(위 usonic_x 주석): 옆면 센서는 차체 앞·뒤 모서리에서 60 mm 안쪽,
-     옆면(y ±0.200)에 붙어 있다. 아래 옛 추정 설명은 기록으로 남긴다.
-     (옛) 아래 x/y 는 줄자 실측이 **아니라 차체 치수(footprint 주석)에서 추정한 값**이었다.
-     기준은 앞 센서와 같은 차체 중심이고, joint 에서 axle_offset_x 를 뺀다.
-       바퀴 옆(1·4번)      x = +0.154 (구동륜 축)          y = ±0.225 (차체 반폭)
-       뒷바퀴 옆(8·5번)    x = -0.252 (앞 캐스터 x 의 대칭 가정) y = ±0.225
-       후방(7·6번)         x = -0.305 (차체 뒷면)          y = ±0.107 (앞 센서와 같은 간격 가정)
-       높이는 전부 앞 센서와 같다고 가정(usonic_z).
-     yaw 는 센서가 보는 방향: 왼쪽 +90° / 오른쪽 -90° / 후방 180°. 부채꼴(Range)은 이
-     방향으로 그려지므로, RViz 에서 실물과 어긋나면 **줄자로 재서 이 값들을 고친다.**
-     link 이름은 user_guidance.yaml 의 ultrasonic_frame_ids 와 반드시 일치해야 한다. -->
-<xacro:property name="usonic_side_x"       value="${0.305 - 0.060}" />   <!-- 앞 모서리에서 60 mm 안쪽 -->
-<xacro:property name="usonic_side_y"       value="0.200" />                <!-- 차체 옆면 -->
-<xacro:property name="usonic_rear_wheel_x" value="${-0.305 + 0.060}" />  <!-- 뒤 모서리에서 60 mm 안쪽 -->
-<xacro:property name="usonic_rear_x"       value="-0.305" />
-
-<xacro:macro name="usonic_link" params="name x y yaw">
+     겉모양(visual)만 있다. collision 은 넣지 않는다 - 주행 충돌 판정은 nav2 footprint 가 한다.
+     하우징 meshes/dyp_a22.stl 은 CAD 부품을 재서 만든 캡슐이다(CAD 메시 아님):
+     앞면 31.4 x 16.1 mm(깊이 4), 몸통 34.8 x 17.7 mm(깊이 22.6), 테두리 47.3 mm(앞면 10~12 mm 뒤).
+     메시 x 0 = 앞면, 몸통은 -x 로 뻗는다.
+       side : 진동자가 캡슐 한쪽 끝에 있어 캡슐 중심이 센서 점에서 8.3 mm 옆(링크 y)에 있다 [mm].
+       out  : CAD 앞면이 차체 상자 겉면보다 안쪽이면(앞 2개, 2 mm) 상자에 가려 안 보인다.
+              그림만 겉면 + 1 mm 까지 앞으로 민다 [mm]. 센서 점(TF)은 CAD 그대로다.
+       gap  : 바퀴 옆 2개(1·4번)는 CAD 의 바퀴 덮개(|y| 0.209~0.228)에 박혀 있다. URDF 차체 상자는
+              폭 400 mm 라 그 덮개가 없어, 하우징 뒤와 상자 옆면 사이 gap mm 를 받침으로 채운다.
+              [GAP] 바퀴 덮개 자체(차체보다 좌우 28 mm 넓음)는 URDF 에 없다. -->
+<xacro:macro name="usonic_link" params="name x y h yaw side out gap:=0">
   <link name="${name}">
-    <xacro:usonic_visual/>
+    <visual name="dyp_a22">
+      <origin xyz="${out/1000.0} ${side/1000.0} 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://vica_description/meshes/dyp_a22.stl" scale="0.001 0.001 0.001"/>
+      </geometry>
+      <material name="sensor_black"/>
+    </visual>
+    <xacro:if value="${gap > 0}">
+      <visual name="dyp_a22_mount">
+        <origin xyz="${-(22.6 + gap/2.0)/1000.0} ${side/1000.0} 0" rpy="0 0 0"/>
+        <geometry>
+          <box size="${gap/1000.0} 0.0348 0.0177"/>
+        </geometry>
+        <material name="body_blue"/>
+      </visual>
+    </xacro:if>
+    <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(12-02 Isaac 6.0.1 검증) — 아주 작은 값을 둔다 -->
+    <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
   </link>
   <joint name="${name}_joint" type="fixed">
-    <origin xyz="${x - axle_offset_x} ${y} ${usonic_z}" rpy="0 0 ${yaw}"/>
+    <origin xyz="${x} ${y} ${h - base_link_height}" rpy="0 0 ${yaw*pi/180.0}"/>
     <parent link="base_link"/>
     <child link="${name}"/>
   </joint>
 </xacro:macro>
 
-<xacro:usonic_link name="usonic_left_wheel"       x="${usonic_side_x}"       y="${usonic_side_y}"  yaw="${pi/2}"/>   <!-- 1번 -->
-<xacro:usonic_link name="usonic_right_wheel"      x="${usonic_side_x}"       y="${-usonic_side_y}" yaw="${-pi/2}"/>  <!-- 4번 -->
-<xacro:usonic_link name="usonic_right_rear_wheel" x="${usonic_rear_wheel_x}" y="${-usonic_side_y}" yaw="${-pi/2}"/>  <!-- 5번 -->
-<xacro:usonic_link name="usonic_rear_right"       x="${usonic_rear_x}"       y="${-usonic_y}"      yaw="${pi}"/>     <!-- 6번 -->
-<xacro:usonic_link name="usonic_rear_left"        x="${usonic_rear_x}"       y="${usonic_y}"       yaw="${pi}"/>     <!-- 7번 -->
-<xacro:usonic_link name="usonic_left_rear_wheel"  x="${usonic_rear_wheel_x}" y="${usonic_side_y}"  yaw="${pi/2}"/>   <!-- 8번 -->
+<!--                    name                       x        y        h       yaw   side  out  gap        채널 -->
+<xacro:usonic_link name="usonic_left_wheel"       x="0.0831"  y="0.2257"  h="0.0941" yaw="90"  side="-8.3" out="0"   gap="3.1"/> <!-- 1번 -->
+<xacro:usonic_link name="usonic_front_left"       x="0.1490"  y="0.1068"  h="0.0947" yaw="0"   side="8.3"  out="3.0"/>           <!-- 2번 -->
+<xacro:usonic_link name="usonic_front_right"      x="0.1492"  y="-0.1063" h="0.0953" yaw="0"   side="-8.3" out="2.8"/>           <!-- 3번 -->
+<xacro:usonic_link name="usonic_right_wheel"      x="0.1001"  y="-0.2254" h="0.0956" yaw="-90" side="-8.3" out="0"   gap="2.8"/> <!-- 4번 -->
+<xacro:usonic_link name="usonic_right_rear_wheel" x="-0.3932" y="-0.2008" h="0.0941" yaw="-90" side="-8.3" out="0.2"/>           <!-- 5번 -->
+<xacro:usonic_link name="usonic_rear_right"       x="-0.4595" y="-0.1068" h="0.0936" yaw="180" side="8.3"  out="0.5"/>           <!-- 6번 -->
+<xacro:usonic_link name="usonic_rear_left"        x="-0.4597" y="0.1063"  h="0.0929" yaw="180" side="-8.3" out="0.3"/>           <!-- 7번 -->
+<xacro:usonic_link name="usonic_left_rear_wheel"  x="-0.3935" y="0.2003"  h="0.0928" yaw="90"  side="8.3"  out="0.7"/>           <!-- 8번 -->
 
 <!-- 마스트 장착 기울기. 2026-08-29 실측으로 위 3.0도(camera_pitch)를 넣었다.
      이 값은 "이렇게 달자"는 설계값이 아니라 "실제로 이렇게 달려 있다"는 실측값이다.
