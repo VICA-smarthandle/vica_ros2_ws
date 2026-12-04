@@ -81,3 +81,6 @@ src/nvblox_msgs
 src/nvblox_nav2
 src/isaac_ros_common
 AGENTS.md
+
+# 하드웨어 CAD 에서 뽑은 겉모양 메시(Isaac 묶음 전용). 공개 저장소에 올리지 않는다(사용자 결정 2026-12-04).
+src/vica_description/meshes/cad/
