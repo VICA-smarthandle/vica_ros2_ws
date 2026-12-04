@@ -52,6 +52,13 @@
      바뀌는 것은 visual 뿐 — TF·관절·질량·collision 은 둘 다 같다. -->
 <xacro:arg name="use_cad_meshes" default="false" />
 <xacro:property name="use_cad" value="$(arg use_cad_meshes)" />
+<!-- 일부만 CAD 로: cad_parts:=mast,covers 처럼 쉼표로(arm · mast · covers). use_cad_meshes:=true 는 전부.
+     mast 에는 손잡이와 D455(기둥의 CAD 받침이 카메라를 감싸서 함께 바꾼다)가 들어간다. -->
+<xacro:arg name="cad_parts" default="" />
+<xacro:property name="cad_parts_list" value="$(arg cad_parts)" />
+<xacro:property name="cad_arm" value="${use_cad in (True, 'true', 1, '1') or 'arm' in str(cad_parts_list).split(',')}" />
+<xacro:property name="cad_mast" value="${use_cad in (True, 'true', 1, '1') or 'mast' in str(cad_parts_list).split(',')}" />
+<xacro:property name="cad_covers" value="${use_cad in (True, 'true', 1, '1') or 'covers' in str(cad_parts_list).split(',')}" />
 <xacro:macro name="cad_visual" params="name mat rgb">
   <visual name="cad_${name}">
     <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -227,7 +234,7 @@
        뒤 조각: x -0.1221~-0.0855, 바깥 0.2180, z 0.0313~0.1204
      visual·collision 둘 다 둔다(벽에 닿는 부분이다). 질량은 base_mass 안에 있어 따로 더하지 않는다. -->
 <xacro:macro name="wheel_cover_box" params="sgn x0 x1 yout z0 z1">
-  <xacro:unless value="${use_cad}">
+  <xacro:unless value="${cad_covers}">
   <visual>
     <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
@@ -300,7 +307,7 @@
   <!-- 구동륜 바퀴 덮개(위 wheel_cover 주석) -->
   <xacro:wheel_cover sgn="1"/>
   <xacro:wheel_cover sgn="-1"/>
-  <xacro:if value="${use_cad}">
+  <xacro:if value="${cad_covers}">
     <xacro:cad_visual name="wheel_covers" mat="cad_white" rgb="0.90 0.90 0.90"/>
   </xacro:if>
 </link>
@@ -458,14 +465,14 @@
 </link>
 
 <link name="camera_link">
-  <xacro:if value="${use_cad}">
+  <xacro:if value="${cad_mast}">
     <xacro:cad_visual name="d455" mat="d455_black" rgb="0.15 0.15 0.15"/>
   </xacro:if>
   <!-- D455 겉모양: Intel realsense2_description 의 d455.stl (Apache-2.0, meshes/d455.stl.LICENSE).
        camera_link = 몸체 중앙(= 렌즈 중심 높이, camera_z 주석). 메시 원점은 앞판이라
        몸체 두께 26 mm 의 절반만큼 앞으로 민다. rpy 는 Intel xacro 와 같다.
        예전 상자(26 x 124 x 29 mm, 중앙 정렬)와 같은 자리를 차지한다. -->
-  <xacro:unless value="${use_cad}">
+  <xacro:unless value="${cad_mast}">
   <visual name="d455_body">
     <origin xyz="0.013 0 0" rpy="${pi/2} 0 ${pi/2}"/>
     <geometry>
@@ -765,10 +772,10 @@
 <xacro:property name="housing_h" value="0.140" />
 
 <link name="mast_link">
-  <xacro:unless value="${use_cad}">
+  <xacro:unless value="${cad_mast}">
   <xacro:frame_box x="0" y="0" z="${(mast_top_z - body_top_z)/2}" sx="${mast_side}" sy="${mast_side}" sz="${mast_top_z - body_top_z}"/>
   </xacro:unless>
-  <xacro:if value="${use_cad}">
+  <xacro:if value="${cad_mast}">
     <xacro:cad_visual name="mast" mat="cad_white" rgb="0.90 0.90 0.90"/>
     <collision>
       <origin xyz="0 0 ${(mast_top_z - body_top_z)/2}" rpy="0 0 0"/>
@@ -791,7 +798,7 @@
 
 <!-- 하우징: 기둥을 감싸며 손잡이 목까지. 원점 = 박스 가운데 -->
 <link name="handle_housing_link">
-  <xacro:unless value="${use_cad}">
+  <xacro:unless value="${cad_mast}">
   <visual>
     <origin xyz="0 0 0" rpy="0 0 0"/>
     <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
@@ -817,10 +824,10 @@
 </joint>
 
 <link name="handle_link">
-  <xacro:if value="${use_cad}">
+  <xacro:if value="${cad_mast}">
     <xacro:cad_visual name="handle" mat="cad_white" rgb="0.90 0.90 0.90"/>
   </xacro:if>
-  <xacro:unless value="${use_cad}">
+  <xacro:unless value="${cad_mast}">
   <visual>
     <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
     <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>
