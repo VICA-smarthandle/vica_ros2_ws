@@ -204,16 +204,16 @@
 </joint>
 
 <!-- ── 2026-12-04 구동륜 바퀴 덮개(좌우) ── 하드웨어 CAD 값(사용자 요청: "앞쪽 wheel 양쪽에 덮개").
-     차체 상자(폭 400 mm) 옆면에서 바깥으로 28.5 mm 튀어나온다 -> 이 부분 로봇 폭은 457 mm.
-     CAD 충돌 조각(왼쪽 c106·c107·c109·c116·c110·c112)의 외곽을 상자 4개로 옮겼다. 오른쪽은 왼쪽을 거울로 쓴다
-     (오른쪽 CAD 조각은 나뉜 모양만 다르고 바깥 끝 y 228.1 mm 로 0.2 mm 차이).
+     바깥 끝은 실측: 차체 40 cm + 덮개 2.5 cm x 2 = 45 cm (12-04 사용자) -> y ±0.225 = nav2 footprint 반폭과 같다.
+     CAD 는 바깥 끝 ±0.2285(45.7 cm)로 3.5 mm 넓다 - 실측을 따른다.
+     나머지 모양(앞뒤 길이·높이, 앞·뒤 조각의 좁은 폭)은 CAD 충돌 조각(왼쪽 c106·c107·c109·c116·c110·c112)
+     외곽을 상자 4개로 옮겼다. 오른쪽은 왼쪽을 거울로 쓴다.
      x 는 구동륜 축 기준, z 는 지면 높이 [m]. 상자 안쪽 면은 차체 옆면(y 0.200)에 붙인다.
-       위 띠  : x -0.1024~0.1517, 바깥 0.2285, z 0.1204~0.1495
-       덮개 판: x -0.0855~0.1235, 바깥 0.2283, z 0.0314~0.1204  (초음파 1·4번이 여기에 박혀 있다)
+       위 띠  : x -0.1024~0.1517, 바깥 0.225(실측, CAD 0.2285), z 0.1204~0.1495
+       덮개 판: x -0.0855~0.1235, 바깥 0.225(실측, CAD 0.2283), z 0.0314~0.1204  (초음파 1·4번이 여기에 있다)
        앞 조각: x  0.1235~0.1517, 바깥 0.2124, z 0.0318~0.1204
        뒤 조각: x -0.1221~-0.0855, 바깥 0.2180, z 0.0313~0.1204
-     visual·collision 둘 다 둔다(벽에 닿는 부분이다). 질량은 base_mass 안에 있어 따로 더하지 않는다.
-     [GAP] nav2 footprint 좌우는 ±0.225 라 덮개(±0.2285)보다 3.5 mm 좁다(footprint_padding 0.05 안). -->
+     visual·collision 둘 다 둔다(벽에 닿는 부분이다). 질량은 base_mass 안에 있어 따로 더하지 않는다. -->
 <xacro:macro name="wheel_cover_box" params="sgn x0 x1 yout z0 z1">
   <visual>
     <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
@@ -226,8 +226,8 @@
   </collision>
 </xacro:macro>
 <xacro:macro name="wheel_cover" params="sgn">
-  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.1024" x1="0.1517"  yout="0.2285" z0="0.1204" z1="0.1495"/>
-  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.0855" x1="0.1235"  yout="0.2283" z0="0.0314" z1="0.1204"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.1024" x1="0.1517"  yout="0.225"  z0="0.1204" z1="0.1495"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.0855" x1="0.1235"  yout="0.225"  z0="0.0314" z1="0.1204"/>
   <xacro:wheel_cover_box sgn="${sgn}" x0="0.1235"  x1="0.1517"  yout="0.2124" z0="0.0318" z1="0.1204"/>
   <xacro:wheel_cover_box sgn="${sgn}" x0="-0.1221" x1="-0.0855" yout="0.2180" z0="0.0313" z1="0.1204"/>
 </xacro:macro>
@@ -520,7 +520,7 @@
        side : 진동자가 캡슐 한쪽 끝에 있어 캡슐 중심이 센서 점에서 8.3 mm 옆(링크 y)에 있다 [mm].
        out  : CAD 앞면이 차체 겉면보다 안쪽이면(앞 2개 2 mm) 겉면에 가려 안 보인다.
               그림만 겉면 + 1 mm 까지 앞으로 민다 [mm]. 센서 점(TF)은 CAD 그대로다.
-              바퀴 옆 2개(1·4번)는 바퀴 덮개 판(바깥 y ±0.2283) 안에 2.6 mm 들어가 박혀 있어 같은 방법으로 민다. -->
+              바퀴 옆 2개(1·4번)는 CAD 앞면(±0.2257)이 덮개 겉면(실측 ±0.225)과 거의 같은 면이라 겉면 + 1 mm 로 맞춘다. -->
 <xacro:macro name="usonic_link" params="name x y h yaw side out">
   <link name="${name}">
     <visual name="dyp_a22">
@@ -541,10 +541,10 @@
 </xacro:macro>
 
 <!--                    name                       x        y        h       yaw   side  out        채널 -->
-<xacro:usonic_link name="usonic_left_wheel"       x="0.0831"  y="0.2257"  h="0.0941" yaw="90"  side="-8.3" out="3.6"/>           <!-- 1번 -->
+<xacro:usonic_link name="usonic_left_wheel"       x="0.0831"  y="0.2257"  h="0.0941" yaw="90"  side="-8.3" out="0.3"/>           <!-- 1번 -->
 <xacro:usonic_link name="usonic_front_left"       x="0.1490"  y="0.1068"  h="0.0947" yaw="0"   side="8.3"  out="3.0"/>           <!-- 2번 -->
 <xacro:usonic_link name="usonic_front_right"      x="0.1492"  y="-0.1063" h="0.0953" yaw="0"   side="-8.3" out="2.8"/>           <!-- 3번 -->
-<xacro:usonic_link name="usonic_right_wheel"      x="0.1001"  y="-0.2254" h="0.0956" yaw="-90" side="-8.3" out="3.9"/>           <!-- 4번 -->
+<xacro:usonic_link name="usonic_right_wheel"      x="0.1001"  y="-0.2254" h="0.0956" yaw="-90" side="-8.3" out="0.6"/>           <!-- 4번 -->
 <xacro:usonic_link name="usonic_right_rear_wheel" x="-0.3932" y="-0.2008" h="0.0941" yaw="-90" side="-8.3" out="0.2"/>           <!-- 5번 -->
 <xacro:usonic_link name="usonic_rear_right"       x="-0.4595" y="-0.1068" h="0.0936" yaw="180" side="8.3"  out="0.5"/>           <!-- 6번 -->
 <xacro:usonic_link name="usonic_rear_left"        x="-0.4597" y="0.1063"  h="0.0929" yaw="180" side="-8.3" out="0.3"/>           <!-- 7번 -->
