@@ -203,6 +203,35 @@
   <child link="base_link"/>
 </joint>
 
+<!-- ── 2026-12-04 구동륜 바퀴 덮개(좌우) ── 하드웨어 CAD 값(사용자 요청: "앞쪽 wheel 양쪽에 덮개").
+     차체 상자(폭 400 mm) 옆면에서 바깥으로 28.5 mm 튀어나온다 -> 이 부분 로봇 폭은 457 mm.
+     CAD 충돌 조각(왼쪽 c106·c107·c109·c116·c110·c112)의 외곽을 상자 4개로 옮겼다. 오른쪽은 왼쪽을 거울로 쓴다
+     (오른쪽 CAD 조각은 나뉜 모양만 다르고 바깥 끝 y 228.1 mm 로 0.2 mm 차이).
+     x 는 구동륜 축 기준, z 는 지면 높이 [m]. 상자 안쪽 면은 차체 옆면(y 0.200)에 붙인다.
+       위 띠  : x -0.1024~0.1517, 바깥 0.2285, z 0.1204~0.1495
+       덮개 판: x -0.0855~0.1235, 바깥 0.2283, z 0.0314~0.1204  (초음파 1·4번이 여기에 박혀 있다)
+       앞 조각: x  0.1235~0.1517, 바깥 0.2124, z 0.0318~0.1204
+       뒤 조각: x -0.1221~-0.0855, 바깥 0.2180, z 0.0313~0.1204
+     visual·collision 둘 다 둔다(벽에 닿는 부분이다). 질량은 base_mass 안에 있어 따로 더하지 않는다.
+     [GAP] nav2 footprint 좌우는 ±0.225 라 덮개(±0.2285)보다 3.5 mm 좁다(footprint_padding 0.05 안). -->
+<xacro:macro name="wheel_cover_box" params="sgn x0 x1 yout z0 z1">
+  <visual>
+    <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
+    <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
+    <material name="body_blue"/>
+  </visual>
+  <collision>
+    <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
+    <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
+  </collision>
+</xacro:macro>
+<xacro:macro name="wheel_cover" params="sgn">
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.1024" x1="0.1517"  yout="0.2285" z0="0.1204" z1="0.1495"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.0855" x1="0.1235"  yout="0.2283" z0="0.0314" z1="0.1204"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="0.1235"  x1="0.1517"  yout="0.2124" z0="0.0318" z1="0.1204"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.1221" x1="-0.0855" yout="0.2180" z0="0.0313" z1="0.1204"/>
+</xacro:macro>
+
 <link name="base_link">
   <inertial>
     <origin xyz="${0.004031215194176557 - axle_offset_x} 3.002726997808124e-17 0.03506562657816282" rpy="0 0 0"/>
@@ -254,6 +283,9 @@
       <cylinder radius="0.036" length="${0.385 - body_top_z}"/>
     </geometry>
   </collision>
+  <!-- 구동륜 바퀴 덮개(위 wheel_cover 주석) -->
+  <xacro:wheel_cover sgn="1"/>
+  <xacro:wheel_cover sgn="-1"/>
 </link>
 
 <link name="left_wheel_1">
@@ -486,12 +518,10 @@
      앞면 31.4 x 16.1 mm(깊이 4), 몸통 34.8 x 17.7 mm(깊이 22.6), 테두리 47.3 mm(앞면 10~12 mm 뒤).
      메시 x 0 = 앞면, 몸통은 -x 로 뻗는다.
        side : 진동자가 캡슐 한쪽 끝에 있어 캡슐 중심이 센서 점에서 8.3 mm 옆(링크 y)에 있다 [mm].
-       out  : CAD 앞면이 차체 상자 겉면보다 안쪽이면(앞 2개, 2 mm) 상자에 가려 안 보인다.
+       out  : CAD 앞면이 차체 겉면보다 안쪽이면(앞 2개 2 mm) 겉면에 가려 안 보인다.
               그림만 겉면 + 1 mm 까지 앞으로 민다 [mm]. 센서 점(TF)은 CAD 그대로다.
-       gap  : 바퀴 옆 2개(1·4번)는 CAD 의 바퀴 덮개(|y| 0.209~0.228)에 박혀 있다. URDF 차체 상자는
-              폭 400 mm 라 그 덮개가 없어, 하우징 뒤와 상자 옆면 사이 gap mm 를 받침으로 채운다.
-              [GAP] 바퀴 덮개 자체(차체보다 좌우 28 mm 넓음)는 URDF 에 없다. -->
-<xacro:macro name="usonic_link" params="name x y h yaw side out gap:=0">
+              바퀴 옆 2개(1·4번)는 바퀴 덮개 판(바깥 y ±0.2283) 안에 2.6 mm 들어가 박혀 있어 같은 방법으로 민다. -->
+<xacro:macro name="usonic_link" params="name x y h yaw side out">
   <link name="${name}">
     <visual name="dyp_a22">
       <origin xyz="${out/1000.0} ${side/1000.0} 0" rpy="0 0 0"/>
@@ -500,15 +530,6 @@
       </geometry>
       <material name="sensor_black"/>
     </visual>
-    <xacro:if value="${gap > 0}">
-      <visual name="dyp_a22_mount">
-        <origin xyz="${-(22.6 + gap/2.0)/1000.0} ${side/1000.0} 0" rpy="0 0 0"/>
-        <geometry>
-          <box size="${gap/1000.0} 0.0348 0.0177"/>
-        </geometry>
-        <material name="body_blue"/>
-      </visual>
-    </xacro:if>
     <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(12-02 Isaac 6.0.1 검증) — 아주 작은 값을 둔다 -->
     <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
   </link>
@@ -519,11 +540,11 @@
   </joint>
 </xacro:macro>
 
-<!--                    name                       x        y        h       yaw   side  out  gap        채널 -->
-<xacro:usonic_link name="usonic_left_wheel"       x="0.0831"  y="0.2257"  h="0.0941" yaw="90"  side="-8.3" out="0"   gap="3.1"/> <!-- 1번 -->
+<!--                    name                       x        y        h       yaw   side  out        채널 -->
+<xacro:usonic_link name="usonic_left_wheel"       x="0.0831"  y="0.2257"  h="0.0941" yaw="90"  side="-8.3" out="3.6"/>           <!-- 1번 -->
 <xacro:usonic_link name="usonic_front_left"       x="0.1490"  y="0.1068"  h="0.0947" yaw="0"   side="8.3"  out="3.0"/>           <!-- 2번 -->
 <xacro:usonic_link name="usonic_front_right"      x="0.1492"  y="-0.1063" h="0.0953" yaw="0"   side="-8.3" out="2.8"/>           <!-- 3번 -->
-<xacro:usonic_link name="usonic_right_wheel"      x="0.1001"  y="-0.2254" h="0.0956" yaw="-90" side="-8.3" out="0"   gap="2.8"/> <!-- 4번 -->
+<xacro:usonic_link name="usonic_right_wheel"      x="0.1001"  y="-0.2254" h="0.0956" yaw="-90" side="-8.3" out="3.9"/>           <!-- 4번 -->
 <xacro:usonic_link name="usonic_right_rear_wheel" x="-0.3932" y="-0.2008" h="0.0941" yaw="-90" side="-8.3" out="0.2"/>           <!-- 5번 -->
 <xacro:usonic_link name="usonic_rear_right"       x="-0.4595" y="-0.1068" h="0.0936" yaw="180" side="8.3"  out="0.5"/>           <!-- 6번 -->
 <xacro:usonic_link name="usonic_rear_left"        x="-0.4597" y="0.1063"  h="0.0929" yaw="180" side="-8.3" out="0.3"/>           <!-- 7번 -->
@@ -810,7 +831,28 @@
   </collision>
 </xacro:macro>
 
+<!-- 짐칸 슬라이딩 체결부(cargo_mount_h 20 mm 를 채운다). 2026-12-04 하드웨어 CAD 값(조각 c275·c276 레일, c277~c281 판).
+     레일 2개: 길이 313 x 폭 53 x 높이 20 mm, 중심 y ±0.1274, x -0.270~0.043 (구동륜 축 기준) - 프레임 긴 바(y ±0.1375) 위.
+     가운데 판: 309 x 201 x 15 mm, x -0.268~0.041, 윗면은 레일 윗면과 같다.
+     높이는 우리 실측(프레임 윗면 0.440, 짐칸 바닥 0.460)에 맞췄다. CAD 는 0.443 / 0.453 으로 몇 mm 다르다.
+     cargo_link 원점(짐칸 바닥 아래면 가운데) 기준이라 x·y 에서 cargo_x·cargo_y 를 뺀다. 질량은 따로 더하지 않는다. -->
+<xacro:property name="cargo_rail_x0" value="-0.270" />
+<xacro:property name="cargo_rail_x1" value="0.043" />
+<xacro:property name="cargo_rail_y" value="0.1274" />
+<xacro:property name="cargo_rail_w" value="0.053" />
+<xacro:property name="cargo_plate_x0" value="-0.268" />
+<xacro:property name="cargo_plate_x1" value="0.041" />
+<xacro:property name="cargo_plate_w" value="0.201" />
+<xacro:property name="cargo_plate_t" value="0.015" />
+
 <link name="cargo_link">
+  <!-- 체결부: 레일 2개 + 가운데 판(위 주석) -->
+  <xacro:cargo_panel x="${(cargo_rail_x0 + cargo_rail_x1)/2 - cargo_x}" y="${cargo_rail_y - cargo_y}" z="${-cargo_mount_h/2}"
+                     sx="${cargo_rail_x1 - cargo_rail_x0}" sy="${cargo_rail_w}" sz="${cargo_mount_h}"/>
+  <xacro:cargo_panel x="${(cargo_rail_x0 + cargo_rail_x1)/2 - cargo_x}" y="${-cargo_rail_y - cargo_y}" z="${-cargo_mount_h/2}"
+                     sx="${cargo_rail_x1 - cargo_rail_x0}" sy="${cargo_rail_w}" sz="${cargo_mount_h}"/>
+  <xacro:cargo_panel x="${(cargo_plate_x0 + cargo_plate_x1)/2 - cargo_x}" y="${-cargo_y}" z="${-cargo_plate_t/2}"
+                     sx="${cargo_plate_x1 - cargo_plate_x0}" sy="${cargo_plate_w}" sz="${cargo_plate_t}"/>
   <!-- 바닥 -->
   <xacro:cargo_panel x="0" y="0" z="${cargo_wall/2}" sx="${cargo_len}" sy="${cargo_wid}" sz="${cargo_wall}"/>
   <!-- 앞·뒤 벽 -->
