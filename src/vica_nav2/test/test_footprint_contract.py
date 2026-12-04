@@ -43,7 +43,9 @@ STL_SCALE = 0.001
 # 때문이다. 그래서 footprint 와 비교하기 직전에 AXLE_OFFSET_X 를 빼서
 # base_link 좌표로 옮긴다. 실측값 자체는 손대지 않는다.
 AXLE_OFFSET_X = 0.154
-MEASURED_REAR = -0.415
+# 2026-12-04 손잡이 재실측(사용자): 기둥 뒷면에서 손잡이 끝 210 mm -> 차체 뒤면에서 18.3 cm 돌출.
+# 차체 중심 기준 -0.305 - 0.183 = -0.488 (base_link 기준 -0.642, 총 세로 79.3 cm).
+MEASURED_REAR = -0.488
 MEASURED_HALF_WIDTH = 0.225
 # STL과 실측이 이보다 더 벌어지면 둘 중 하나가 낡은 것이므로 사람이 봐야 한다.
 # 현재 차이는 반폭에서 1.5 mm(STL 0.2265 vs 실측 0.225)로, padding 5 cm 안에 묻힌다.

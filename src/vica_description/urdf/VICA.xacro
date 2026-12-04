@@ -2,13 +2,85 @@
 <robot name="VICA" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
 <xacro:include filename="$(find vica_description)/urdf/materials.xacro" />
+<xacro:include filename="$(find vica_description)/urdf/vica_arm.xacro" />
+
+<!-- ── 2026-12-02 질량 맞춤 (Isaac Sim 용) ─────────────────────────────
+     실제 무게 약 20 kg(팔·빈 짐칸 포함, 사용자). CAD base_link 90.85 kg 은 틀린 값이었다.
+     base_link = 전체 - 바퀴·캐스터·라이다 3.4325 - 팔 1.1208 - 빈 짐칸 0.5.
+     팔 1.1208 = 기둥 0.3 + vica_arm.xacro 링크 7개 합 0.8208. 팔 질량을 고치면 여기도 고친다. -->
+<xacro:property name="robot_total_mass" value="20.0" />
+<!-- 구동륜 = MDH100 인휠모터(감속기·엔코더 일체) 제조사 무게 3 kg (12-02 사용자 결정). CAD 0.566 kg 이었다.
+     관성은 CAD 값을 질량 비율로 키운 근사. -->
+<xacro:property name="wheel_mass" value="3.0" />
+<xacro:property name="wheel_inertia_scale" value="${wheel_mass / 0.5663250710944822}" />
+<!-- MDH100 정격 3.2 N·m, 최대 6.4 N·m (12-02 사용자 확인), 최대 430 rpm = 45.0 rad/s (제조사 사양 검색 요약, 토크 값이 사용자 값과 일치).
+     Isaac 바퀴 구동 maxForce·속도 한계로 쓰인다. 운영 모터 노드는 이 값을 안 쓴다. -->
+<xacro:property name="wheel_max_torque" value="6.4" />
+<xacro:property name="wheel_max_speed" value="${430 * 2 * pi / 60}" />
+<!-- 바퀴 2 + 캐스터 4 + 라이다 = 2 x wheel_mass + 2.2998(캐스터·라이다 CAD 합) -->
+<xacro:property name="wheels_sensors_mass" value="${2*wheel_mass + 2.2998}" />
+<xacro:property name="arm_total_mass" value="1.1208" />
+<xacro:property name="cargo_shell_mass" value="0.5" />
+<!-- 상부 프레임(3030 프로파일 1.49 m + 기둥 4개 0.22 m) x 약 0.9 kg/m 추정 [미측정] -->
+<xacro:property name="top_frame_mass" value="1.5" />
+<!-- 팔 뒤 지지대 40x40x238 mm 추정 질량 [미측정] -->
+<xacro:property name="arm_rest_mass" value="0.2" />
+<!-- 마스트 사각 기둥·하우징(리니어 모터 포함)·손잡이 추정 질량 [미측정] -->
+<xacro:property name="mast_mass" value="1.4" />
+<xacro:property name="handle_housing_mass" value="0.5" />
+<xacro:property name="handle_mass" value="0.25" />
+<!-- inertial 0.001 kg 짜리 링크 10개(초음파 8·camera_link·arm_end_effector_link) -->
+<xacro:property name="tiny_links_mass" value="0.010" />
+<xacro:property name="base_mass" value="${-tiny_links_mass + robot_total_mass - wheels_sensors_mass - arm_total_mass - cargo_shell_mass - top_frame_mass - arm_rest_mass - mast_mass - handle_housing_mass - handle_mass}" />
+<xacro:property name="base_mass_scale" value="${base_mass / 90.84709962539795}" />
+<!-- 상부 프레임 치수(12-02 사용자 실측, 설명은 top_frame_link 주석) -->
+<xacro:property name="body_top_z" value="0.355" />  <!-- 12-02 사용자: 라이다 달린 차체 윗면 지면 35.5 cm -->
+<!-- 차체 상자(visual): 앞뒤 610 x 좌우 400 mm, 지면 0.030 ~ body_top_z (12-02 사용자 실측).
+     앞뒤 끝은 footprint 와 같다(앞 +0.151, 뒤 -0.459, base_link 기준). -->
+<xacro:property name="body_front_x" value="0.151" />
+<xacro:property name="body_rear_x" value="-0.459" />
+<xacro:property name="body_width" value="0.400" />
+<xacro:property name="body_z_bottom" value="0.030" />
+<xacro:property name="frame_post_h" value="0.055" />
+<xacro:property name="frame_len" value="0.500" />
+<xacro:property name="frame_wid" value="0.305" />
+<xacro:property name="frame_bar" value="0.030" />
+<!-- 짐칸에 실은 짐(kg). 시뮬에서 xacro VICA.xacro cargo_mass:=10 처럼 준다. 실주행 TF 에는 영향 없다. -->
+<xacro:arg name="cargo_mass" default="0.0" />
+<!-- 하드웨어 CAD 겉모양(meshes/cad/). 그 폴더는 공개 저장소에 올리지 않는다(.gitignore, 사용자 결정 12-04).
+     Isaac 묶음을 만들 때만 use_cad_meshes:=true. 실주행·RViz 는 기본 false(단순 모양).
+     바뀌는 것은 visual 뿐 — TF·관절·질량·collision 은 둘 다 같다. -->
+<xacro:arg name="use_cad_meshes" default="false" />
+<xacro:property name="use_cad" value="$(arg use_cad_meshes)" />
+<!-- 일부만 CAD 로: cad_parts:=mast,covers 처럼 쉼표로(arm · mast · covers). use_cad_meshes:=true 는 전부.
+     mast 에는 손잡이와 D455(기둥의 CAD 받침이 카메라를 감싸서 함께 바꾼다)가 들어간다. -->
+<xacro:arg name="cad_parts" default="" />
+<xacro:property name="cad_parts_list" value="$(arg cad_parts)" />
+<xacro:property name="cad_arm" value="${use_cad in (True, 'true', 1, '1') or 'arm' in str(cad_parts_list).split(',')}" />
+<xacro:property name="cad_mast" value="${use_cad in (True, 'true', 1, '1') or 'mast' in str(cad_parts_list).split(',')}" />
+<xacro:property name="cad_covers" value="${use_cad in (True, 'true', 1, '1') or 'covers' in str(cad_parts_list).split(',')}" />
+<xacro:macro name="cad_visual" params="name mat rgb z:=0">
+  <visual name="cad_${name}">
+    <origin xyz="0 0 ${z}" rpy="0 0 0"/>
+    <geometry><mesh filename="package://vica_description/meshes/cad/${name}.stl" scale="0.001 0.001 0.001"/></geometry>
+    <material name="${mat}"><color rgba="${rgb} 1.0"/></material>
+  </visual>
+</xacro:macro>
 <!-- Measured heights from the ground-aligned base_footprint. -->
-<!-- base_link=0.190, laser_frame=0.382, camera_link=0.320 [m] -->
-<!-- 이 값을 바꾸면 base_link/laser_frame 메시(visual·collision 4곳)만 따라온다.
-     구동륜·캐스터 메시는 joint z(-0.125)와 visual z(+0.084)에 이 값을 별도로
-     인코딩하고 있어 함께 손봐야 한다. -->
+<!-- base_link=0.065(구동륜 축), laser_frame=0.382, camera_link=0.978 [m] -->
+<!-- ── 2026-12-04 base_link 원점을 구동륜 축 중심(지면 0.065 = 바퀴 반지름)으로 내린다(사용자 결정) ──
+     x 는 2026-09-15 에 이미 구동륜 축으로 옮겼고, 이번에 z 도 축 높이로 맞춘다.
+     base_footprint 와 모든 센서·바퀴·부품의 **지면 위치는 그대로**다. base_link 프레임만 0.125 m 내려간다.
+     Nav2·EKF·pointcloud_to_laserscan 은 base_footprint 기준이라 영향이 없다.
+     높이는 지면 값(실측)을 적고 joint 에서 base_link_height 를 뺀다.
+     STL(base_link.stl·lidar_base.stl·lidar_1.stl·cad/wheel_covers.stl)과 CAD 관성 원점은
+     옛 base_link 높이(legacy_base_z 0.19) 기준으로 만들어져 있어, 그 원점 계산에만 legacy_base_z 를 쓴다.
+     body_center_z 는 STL 원점이 옛 base_link 보다 얼마나 아래인지다(지면 0.149). -->
 <xacro:property name="body_center_z" value="0.041" />
-<xacro:property name="base_link_height" value="0.19" />
+<xacro:property name="wheel_radius" value="0.065" />
+<!-- = wheel_radius. 계약 시험(test_slice_height_contract)이 이 값을 숫자로 읽으므로 식이 아니라 숫자로 둔다 -->
+<xacro:property name="base_link_height" value="0.065" />
+<xacro:property name="legacy_base_z" value="0.19" />
 
 <!-- ── 2026-09-15 base_link 원점을 차체 중심에서 구동륜 축으로 옮긴다 ──────────
      이 로봇은 차동구동이라 **실제 회전 중심은 구동륜 축 중점**이다. 그런데
@@ -48,7 +120,9 @@
      그대로 두어야 다음 사람이 줄자와 대조할 수 있다. -->
 <xacro:property name="laser_x" value="0.185" />
 <xacro:property name="laser_y" value="0.0" />
-<xacro:property name="laser_z" value="0.192" />
+<!-- 지면 0.382 m (2026-12-04 까지는 옛 base_link 0.19 기준 laser_z 0.192 로 적었다) -->
+<xacro:property name="laser_height" value="0.382" />
+<xacro:property name="laser_z" value="${laser_height - base_link_height}" />
 <!-- 라이다 yaw (2026-11-01 실측). 스캔 0° 방향이 차체 정면보다 1.98° 오른쪽(시계 방향)이다.
        방법 2 (진행 방향 기준, 이 값): teleop 명령 w=0 맨바닥 전진 2·후진 2 (4.3~5.3 m) 진행각
          +2.04/+1.96/+1.99/+1.94° → yaw −1.98 ± 0.02°, 미끄럼 +0.02° (bag 1101_160605_laser_yaw_drive)
@@ -64,9 +138,11 @@
      z = 0.0913(지면) - 0.190(base_link) = -0.0987.
      [실측 확인] 센서가 범퍼 앞면(+0.305)보다 튀어나와 있으면 usonic_x 와
      footprint 앞단을 함께 키워야 한다(같은 문서 §6.6 주의). -->
-<xacro:property name="usonic_x" value="0.305" />
-<xacro:property name="usonic_y" value="0.107" />
-<xacro:property name="usonic_z" value="-0.0987" />
+<!-- 2026-12-02 사용자 실측(ultrasonic 그림): 차체 610 x 400 mm 모서리에서 센서 중심까지 앞·뒷면 90 mm,
+     옆면 60 mm 안쪽, 높이 전부 지면 90 mm. -> 앞·뒤 y = 0.200 - 0.090 = ±0.110, z = 0.090 - 0.190 = -0.100.
+     (08-31 값 107 mm·91.3 mm 에서 3 mm·1.3 mm 차)
+     2026-12-04: 8곳 모두 하드웨어 CAD 값으로 바꿨다(사용자 확인 "캐드가 정확한거 맞아요").
+     값은 아래 "초음파 8개" 표에 있다. 위 기록은 이력으로 남긴다. -->
 <!-- 2026-08-24 줄자 실측으로 확정. 앞서 있던 1075 mm 는 2026-08-18 이설 때 넣은
      설계값이었고 한 번도 재본 적이 없었다. 이번 재부착으로 실제 높이가 바뀌었다.
      바닥에서 카메라 몸체 중앙까지 실측 910 mm (D455 는 렌즈가 몸체 중앙 높이에
@@ -98,8 +174,11 @@
      2026-10-24 재측정: 지면 0.978 m (scripts/vica_camera_pitch.py 6장 x 4회, 평면 두께 8 mm,
      줄자 0.98 m 와 일치). URDF 1.045 보다 6.7 cm 낮아 깊이 띠가 실제로는 0.233~0.983 m 였다.
      camera_z = 0.978 - base_link 0.190 = 0.788. 같은 측정의 기울기 잔여 +0.22 도는 0.5 도 안이라
-     camera_pitch 는 그대로 둔다. -->
-<xacro:property name="camera_z" value="0.788" />
+     camera_pitch 는 그대로 둔다.
+     2026-12-04 base_link 를 구동륜 축(지면 0.065)으로 내리면서 지면 높이 0.978 을 그대로 적고
+     joint 값은 0.978 - 0.065 = 0.913 이 된다(실측은 바뀌지 않았다). -->
+<xacro:property name="camera_height" value="0.978" />
+<xacro:property name="camera_z" value="${camera_height - base_link_height}" />
 <!-- 2026-08-29 저녁 실측: 마스트가 위로 3.0도 들려 있다(pitch 음수).
      재는 법 - 깊이 포인트클라우드에서 바닥 평면을 RANSAC 으로 찾아
      그 법선의 앞뒤 성분을 읽었다(평면 두께 9 mm, 점 9,000개).
@@ -115,7 +194,10 @@
      찍어 로봇 앞이 까맣게 찼다("길이 막혔다"). 3도는 2 m 앞에서 10.5 cm 다.
      카메라를 물리적으로 수평에 맞추는 대신 실제 각도를 여기 적는다 -
      기울어져 있어도 TF 가 알기만 하면 계산은 정확해진다. -->
-<xacro:property name="camera_pitch" value="-0.0124" />  <!-- 0.7 도, 위로 -->
+<xacro:property name="camera_pitch" value="-0.0265" />  <!-- 1.52 도, 위로 -->
+<!-- 2026-12-03 재측정(vica_camera_pitch.py dev 54cb4c8, 6장 x 4회): 잔여 +0.82/+0.84/+0.80/+0.80 -> +0.81 도(편차 0.02),
+     평면 두께 7.6~8.0 mm, 높이 0.979 m(camera_z 그대로). 새 값 = -0.0124 - 0.0141 = -0.0265 (사용자 승인).
+     기록 ~/vica_data/isaac/r2_camera_pitch_20261203_b.log. 아래는 이전 기록. -->
 <!-- 2026-08-30 재장착 후 재측정: 3.0도 -> 0.7도 (둘 다 위로).
      같은 회차에 높이도 1.025 -> 1.045 m 로 2 cm 올라갔다(줄자 실측).
 
@@ -136,6 +218,12 @@
 <!-- CAD 실측: steer ±0.0845, wheel ±0.0795 -->
 <xacro:property name="caster_steer_y" value="0.0845" />
 <xacro:property name="caster_y" value="0.0795" />
+<!-- 캐스터 바퀴 12-03 사용자 실측: 지름 73.2 mm, 폭 23.24 mm, 차체 앞뒤 높이 같음(수평).
+     CAD 는 Ø75·축 z -0.0655 라 축이 5.4 mm 높아 Isaac 에서 차체가 뒤로 0.76° 기울었다.
+     -> 바퀴 관절 z = steer 축(지면 0.1075) 에서 지면 + 반지름 0.0366 까지 = -0.0709. visual 메시(Ø75)는 그대로라 0.9 mm 바닥에 묻혀 그려진다. -->
+<xacro:property name="caster_wheel_r" value="0.0366" />
+<xacro:property name="caster_wheel_w" value="0.02324" />
+<xacro:property name="caster_wheel_z" value="-0.0709" />
 <!-- steer 링크 기준 wheel 조인트의 y. round()는 부동소수점 꼬리를 자른다. -->
 <xacro:property name="caster_wheel_dy" value="${round(caster_y - caster_steer_y, 6)}" />
 
@@ -147,11 +235,43 @@
   <child link="base_link"/>
 </joint>
 
+<!-- ── 2026-12-04 구동륜 바퀴 덮개(좌우) ── 하드웨어 CAD 값(사용자 요청: "앞쪽 wheel 양쪽에 덮개").
+     바깥 끝은 실측: 차체 40 cm + 덮개 2.5 cm x 2 = 45 cm (12-04 사용자) -> y ±0.225 = nav2 footprint 반폭과 같다.
+     CAD 는 바깥 끝 ±0.2285(45.7 cm)로 3.5 mm 넓다 - 실측을 따른다.
+     나머지 모양(앞뒤 길이·높이, 앞·뒤 조각의 좁은 폭)은 CAD 충돌 조각(왼쪽 c106·c107·c109·c116·c110·c112)
+     외곽을 상자 4개로 옮겼다. 오른쪽은 왼쪽을 거울로 쓴다.
+     x 는 구동륜 축 기준, z 는 지면 높이 [m]. 상자 안쪽 면은 차체 옆면(y 0.200)에 붙인다.
+       위 띠  : x -0.1024~0.1517, 바깥 0.225(실측, CAD 0.2285), z 0.1204~0.1495
+       덮개 판: x -0.0855~0.1235, 바깥 0.225(실측, CAD 0.2283), z 0.0314~0.1204  (초음파 1·4번이 여기에 있다)
+       앞 조각: x  0.1235~0.1517, 바깥 0.2124, z 0.0318~0.1204
+       뒤 조각: x -0.1221~-0.0855, 바깥 0.2180, z 0.0313~0.1204
+     visual·collision 둘 다 둔다(벽에 닿는 부분이다). 질량은 base_mass 안에 있어 따로 더하지 않는다. -->
+<xacro:macro name="wheel_cover_box" params="sgn x0 x1 yout z0 z1">
+  <xacro:unless value="${cad_covers}">
+  <visual>
+    <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
+    <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  </xacro:unless>
+  <collision>
+    <origin xyz="${(x0 + x1)/2} ${sgn*(body_width/2 + yout)/2} ${(z0 + z1)/2 - base_link_height}" rpy="0 0 0"/>
+    <geometry><box size="${x1 - x0} ${yout - body_width/2} ${z1 - z0}"/></geometry>
+  </collision>
+</xacro:macro>
+<xacro:macro name="wheel_cover" params="sgn">
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.1024" x1="0.1517"  yout="0.225"  z0="0.1204" z1="0.1495"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.0855" x1="0.1235"  yout="0.225"  z0="0.0314" z1="0.1204"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="0.1235"  x1="0.1517"  yout="0.2124" z0="0.0318" z1="0.1204"/>
+  <xacro:wheel_cover_box sgn="${sgn}" x0="-0.1221" x1="-0.0855" yout="0.2180" z0="0.0313" z1="0.1204"/>
+</xacro:macro>
+
 <link name="base_link">
   <inertial>
-    <origin xyz="${0.004031215194176557 - axle_offset_x} 3.002726997808124e-17 0.03506562657816282" rpy="0 0 0"/>
-    <mass value="90.84709962539795"/>
-    <inertia ixx="2.402108" iyy="3.622523" izz="4.166828" ixy="0.0" iyz="-0.0" ixz="0.343284"/>
+    <origin xyz="${0.004031215194176557 - axle_offset_x} 3.002726997808124e-17 ${0.03506562657816282 + legacy_base_z - base_link_height}" rpy="0 0 0"/>
+    <!-- 2026-12-02 CAD 90.85 kg -> 실제 무게 맞춤(base_mass, 아래 계산). 관성은 같은 비율로 줄인 근사. -->
+    <mass value="${base_mass}"/>
+    <inertia ixx="${2.402108 * base_mass_scale}" iyy="${3.622523 * base_mass_scale}" izz="${4.166828 * base_mass_scale}" ixy="0.0" iyz="-0.0" ixz="${0.343284 * base_mass_scale}"/>
   </inertial>
   <!-- 2026-08-18 마스트 재설계 형상 - **visual 만** 교체한다(사용자 확정).
        base_link_mast.stl 은 base_link.stl 을 이렇게 가공한 것이다:
@@ -160,60 +280,93 @@
          - 그립은 형태 그대로 지면 1.045~1.075 (카메라 높이)
        collision 은 base_link.stl 원본 그대로다 - footprint·계약 시험의 실측
        기준이라 실물 완성 후 재실측 전에는 바꾸지 않는다.
-       실물 CAD 가 나오면 이 메시를 교체한다. -->
+       실물 CAD 가 나오면 이 메시를 교체한다.
+       2026-12-02 visual 을 실측 차체 상자 + 라이다 받침으로 바꿨다(collision 은 위 결정대로 그대로).
+       base_link_mast.stl 은 차체 윗면 0.363·뒤 아래가 깎인 옛 형상이라 뒤 초음파 4개가 떠 보였다.
+       lidar_base.stl = base_link_mast.stl 에서 라이다 아래 원통만 잘라 밑동을 0.355 로 내린 것.
+       마스트·손잡이는 mast_link·handle_link 로 따로 둔다.
+       2026-12-02 collision 도 실측 차체 상자 + 라이다 받침 원통으로 바꿨다(사용자 승인). 위 "재실측 전에는
+       안 바꾼다" 조건이 이날 차체 실측으로 충족됨. 옛 base_link.stl 은 뒤 -0.659·높이 0.863 까지(옛 레일·마스트)라
+       Isaac 볼록 껍질이 접힌 팔·짐칸 안쪽까지 채웠다. base_link.stl 파일은 계약 시험
+       (test_footprint_contract·test_slice_height_contract)이 직접 읽으므로 지우지 않는다.
+       URDF collision 은 운영(RViz·Nav2 footprint·나노 MoveIt)이 쓰지 않는다. -->
   <visual>
-    <origin xyz="${-axle_offset_x} 0 -${body_center_z}" rpy="0 0 0"/>
+    <origin xyz="${(body_front_x + body_rear_x)/2} 0 ${(body_z_bottom + body_top_z)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/base_link_mast.stl" scale="0.001 0.001 0.001"/>
+      <box size="${body_front_x - body_rear_x} ${body_width} ${body_top_z - body_z_bottom}"/>
     </geometry>
-    <material name="body_blue"/>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  <visual>
+    <origin xyz="${-axle_offset_x} 0 ${legacy_base_z - body_center_z - base_link_height}" rpy="0 0 0"/>
+    <geometry>
+      <mesh filename="package://vica_description/meshes/lidar_base.stl" scale="0.001 0.001 0.001"/>
+    </geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
   </visual>
   <collision>
-    <origin xyz="${-axle_offset_x} 0 -${body_center_z}" rpy="0 0 0"/>
+    <origin xyz="${(body_front_x + body_rear_x)/2} 0 ${(body_z_bottom + body_top_z)/2 - base_link_height}" rpy="0 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/base_link.stl" scale="0.001 0.001 0.001"/>
+      <box size="${body_front_x - body_rear_x} ${body_width} ${body_top_z - body_z_bottom}"/>
     </geometry>
   </collision>
+  <!-- 라이다 받침 원통: lidar_base.stl 범위(x -0.005~0.067, 지름 72 mm, 지면 0.355~0.385) -->
+  <collision>
+    <origin xyz="0.031 0 ${(body_top_z + 0.385)/2 - base_link_height}" rpy="0 0 0"/>
+    <geometry>
+      <cylinder radius="0.036" length="${0.385 - body_top_z}"/>
+    </geometry>
+  </collision>
+  <!-- 구동륜 바퀴 덮개(위 wheel_cover 주석) -->
+  <xacro:wheel_cover sgn="1"/>
+  <xacro:wheel_cover sgn="-1"/>
+  <xacro:if value="${cad_covers}">
+    <!-- wheel_covers.stl 은 옛 base_link(지면 0.19) 좌표로 잘라 둔 메시다 -->
+    <xacro:cad_visual name="wheel_covers" mat="vica_white" rgb="0.90 0.90 0.90" z="${legacy_base_z - base_link_height}"/>
+  </xacro:if>
 </link>
 
 <link name="left_wheel_1">
   <inertial>
     <origin xyz="2.0539125955565396e-15 0.03668765550201605 0.0" rpy="0 0 0"/>
-    <mass value="0.5663250710944822"/>
-    <inertia ixx="0.000634" iyy="0.001025" izz="0.000634" ixy="0.0" iyz="-0.0" ixz="0.0"/>
+    <mass value="${wheel_mass}"/>
+    <inertia ixx="${0.000634 * wheel_inertia_scale}" iyy="${0.001025 * wheel_inertia_scale}" izz="${0.000634 * wheel_inertia_scale}" ixy="0.0" iyz="-0.0" ixz="0.0"/>
   </inertial>
   <visual>
     <origin xyz="-0.154 ${-wheel_y} 0.084" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/left_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
+  <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
-    <origin xyz="-0.154 ${-wheel_y} 0.084" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/left_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="0.065" length="0.03008"/>
     </geometry>
   </collision>
 </link>
 
 <link name="right_wheel_1">
   <inertial>
-    <origin xyz="-0.00046568184733652984 -0.03568765550201608 0.0009570426748952837" rpy="0 0 0"/>
-    <mass value="0.5663250710944814"/>
-    <inertia ixx="0.000634" iyy="0.001025" izz="0.000634" ixy="0.0" iyz="0.0" ixz="-0.0"/>
+    <!-- 12-03 왼쪽(0, +0.0367, 0)과 대칭으로. CAD 값(-0.00047, -0.0357, +0.00096)은 Isaac 직진 10 m 에 옆 25 cm 휨을 만들었다 -->
+    <origin xyz="0 -0.03668765550201605 0" rpy="0 0 0"/>
+    <mass value="${wheel_mass}"/>
+    <inertia ixx="${0.000634 * wheel_inertia_scale}" iyy="${0.001025 * wheel_inertia_scale}" izz="${0.000634 * wheel_inertia_scale}" ixy="0.0" iyz="0.0" ixz="-0.0"/>
   </inertial>
   <visual>
     <origin xyz="-0.154 ${wheel_y} 0.084" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/right_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
+  <!-- collision 은 원통(12-02): 메시는 Isaac 이 볼록 다각형으로 만들어 굴림 반지름이 0.0632 가 됐다. 실물 MDH100 Ø130, 접지 폭 30.08 mm(12-03) -->
   <collision>
-    <origin xyz="-0.154 ${wheel_y} 0.084" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/right_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="0.065" length="0.03008"/>
     </geometry>
   </collision>
 </link>
@@ -229,12 +382,13 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_left_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
+  <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
-    <origin xyz="0.252 ${-caster_y} 0.107" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/front_left_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="${caster_wheel_r}" length="${caster_wheel_w}"/>
     </geometry>
   </collision>
 </link>
@@ -250,12 +404,13 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_right_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
+  <!-- collision 은 원통: 캐스터 바퀴 실측 Ø73.2 x 폭 23.24 mm (12-03) -->
   <collision>
-    <origin xyz="0.252 ${caster_y} 0.107" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
     <geometry>
-      <mesh filename="package://vica_description/meshes/front_right_caster_wheel_1.stl" scale="0.001 0.001 0.001"/>
+      <cylinder radius="${caster_wheel_r}" length="${caster_wheel_w}"/>
     </geometry>
   </collision>
 </link>
@@ -271,7 +426,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_right_caster_steer_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0.222 ${caster_steer_y} 0.0415" rpy="0 0 0"/>
@@ -292,7 +447,7 @@
     <geometry>
       <mesh filename="package://vica_description/meshes/front_left_caster_steer_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="wheel_black"><color rgba="0.12 0.12 0.12 1.0"/></material>
   </visual>
   <collision>
     <origin xyz="0.222 ${-caster_steer_y} 0.0415" rpy="0 0 0"/>
@@ -309,14 +464,14 @@
     <inertia ixx="5.9e-05" iyy="5.9e-05" izz="0.000105" ixy="0.0" iyz="-0.0" ixz="-0.0"/>
   </inertial>
   <visual>
-    <origin xyz="-0.185 -0.0 ${-(laser_z + body_center_z)}" rpy="0 0 0"/>
+    <origin xyz="-0.185 -0.0 ${legacy_base_z - body_center_z - laser_height}" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="sensor_black"><color rgba="0.05 0.05 0.05 1.0"/></material>
   </visual>
   <collision>
-    <origin xyz="-0.185 -0.0 ${-(laser_z + body_center_z)}" rpy="0 0 0"/>
+    <origin xyz="-0.185 -0.0 ${legacy_base_z - body_center_z - laser_height}" rpy="0 0 0"/>
     <geometry>
       <mesh filename="package://vica_description/meshes/lidar_1.stl" scale="0.001 0.001 0.001"/>
     </geometry>
@@ -324,53 +479,65 @@
 </link>
 
 <link name="camera_link">
-  <!-- D455 visual placeholder: 26 x 124 x 29 mm -->
+  <xacro:if value="${cad_mast}">
+    <xacro:cad_visual name="d455" mat="d455_black" rgb="0.15 0.15 0.15"/>
+  </xacro:if>
+  <!-- D455 겉모양: Intel realsense2_description 의 d455.stl (Apache-2.0, meshes/d455.stl.LICENSE).
+       camera_link = 몸체 중앙(= 렌즈 중심 높이, camera_z 주석). 메시 원점은 앞판이라
+       몸체 두께 26 mm 의 절반만큼 앞으로 민다. rpy 는 Intel xacro 와 같다.
+       예전 상자(26 x 124 x 29 mm, 중앙 정렬)와 같은 자리를 차지한다. -->
+  <xacro:unless value="${cad_mast}">
   <visual name="d455_body">
-    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <origin xyz="0.013 0 0" rpy="${pi/2} 0 ${pi/2}"/>
     <geometry>
-      <box size="0.026 0.124 0.029"/>
+      <mesh filename="package://vica_description/meshes/d455.stl" scale="0.001 0.001 0.001"/>
     </geometry>
-    <material name="silver"/>
+    <material name="d455_black"><color rgba="0.15 0.15 0.15 1.0"/></material>
   </visual>
+  </xacro:unless>
+  <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다 — 아주 작은 값을 둔다 -->
+  <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
 </link>
 
 <joint name="left_wheel_joint" type="continuous">
-  <origin xyz="${0.154 - axle_offset_x} ${wheel_y} -0.125" rpy="0 0 0"/>
+  <origin xyz="${0.154 - axle_offset_x} ${wheel_y} ${wheel_radius - base_link_height}" rpy="0 0 0"/>
   <parent link="base_link"/>
   <child link="left_wheel_1"/>
   <axis xyz="0.0 1.0 0.0"/>
+  <limit effort="${wheel_max_torque}" velocity="${wheel_max_speed}"/>
 </joint>
 
 <joint name="right_wheel_joint" type="continuous">
-  <origin xyz="${0.154 - axle_offset_x} ${-wheel_y} -0.125" rpy="0 0 0"/>
+  <origin xyz="${0.154 - axle_offset_x} ${-wheel_y} ${wheel_radius - base_link_height}" rpy="0 0 0"/>
   <parent link="base_link"/>
   <child link="right_wheel_1"/>
   <axis xyz="0.0 1.0 0.0"/>
+  <limit effort="${wheel_max_torque}" velocity="${wheel_max_speed}"/>
 </joint>
 
 <joint name="front_left_caster_wheel_joint" type="continuous">
-  <origin xyz="-0.03 ${caster_wheel_dy} -0.0655" rpy="0 0 0"/>
+  <origin xyz="-0.03 ${caster_wheel_dy} ${caster_wheel_z}" rpy="0 0 0"/>
   <parent link="front_left_caster_steer_1"/>
   <child link="front_left_caster_wheel_1"/>
   <axis xyz="0.0 -1.0 0.0"/>
 </joint>
 
 <joint name="front_right_caster_wheel_joint" type="continuous">
-  <origin xyz="-0.03 ${-caster_wheel_dy} -0.0655" rpy="0 0 0"/>
+  <origin xyz="-0.03 ${-caster_wheel_dy} ${caster_wheel_z}" rpy="0 0 0"/>
   <parent link="front_right_caster_steer_1"/>
   <child link="front_right_caster_wheel_1"/>
   <axis xyz="0.0 -1.0 0.0"/>
 </joint>
 
 <joint name="front_right_caster_steer_joint" type="continuous">
-  <origin xyz="${-0.222 - axle_offset_x} ${-caster_steer_y} -0.0825" rpy="0 0 0"/>
+  <origin xyz="${-0.222 - axle_offset_x} ${-caster_steer_y} ${0.1075 - base_link_height}" rpy="0 0 0"/>  <!-- steer 축 지면 0.1075 -->
   <parent link="base_link"/>
   <child link="front_right_caster_steer_1"/>
   <axis xyz="0.0 0.0 -1.0"/>
 </joint>
 
 <joint name="front_left_caster_steer_joint" type="continuous">
-  <origin xyz="${-0.222 - axle_offset_x} ${caster_steer_y} -0.0825" rpy="0 0 0"/>
+  <origin xyz="${-0.222 - axle_offset_x} ${caster_steer_y} ${0.1075 - base_link_height}" rpy="0 0 0"/>  <!-- steer 축 지면 0.1075 -->
   <parent link="base_link"/>
   <child link="front_left_caster_steer_1"/>
   <axis xyz="0.0 0.0 -1.0"/>
@@ -383,83 +550,48 @@
   <child link="laser_frame"/>
 </joint>
 
-<!-- 초음파: 빔 축 = +x(전방), 수평. Range 메시지의 부채꼴이 이 frame 에서 그려진다.
+<!-- 초음파 8개 (DYP-A22). 2026-12-04 하드웨어 CAD 값(사용자 확인 "캐드가 정확한거 맞아요").
+     링크 원점 = CAD 의 센서 점(진동자, 측정 원점). 빔 축 = +x, 수평. Range 부채꼴이 이 frame 에서 그려진다.
+     x 는 구동륜 축(base_link 원점) 기준, y 는 왼쪽 +, h 는 지면 높이 [m], yaw 는 센서가 보는 방향 [도].
+     link 이름은 user_guidance.yaml 의 ultrasonic_frame_ids 와 같아야 한다 - 바꾸지 말 것.
+     원자료: CAD 순기구학 비교(fk_compare, 12-04). 이전 값: 08-31 앞 2개, 09-23 추정 6개, 12-02 줄자.
 
-     visual 은 DYP-A22 일반 규격(방수 원통형)을 옮긴 것이다. 2026-09-02 추가.
-     [미검증] 실물을 재서 넣은 값이 아니다. 줄자로 확인하면 아래 두 값만 고친다.
-
-     링크 원점은 **센서 앞면**(측정 원점)이고 몸체는 그 뒤로 뻗는다. 그래서
-     원통 중심을 길이의 절반만큼 -x 로 물린다. 이걸 빼먹으면 실물보다 20 mm
-     앞으로 튀어나온 것처럼 그려져, 범퍼 앞면(usonic_x 0.305)과의 관계를 눈으로
-     확인할 때 잘못 읽게 된다.
-
-     URDF cylinder 의 축은 z 다. 빔 축 +x 에 맞추려면 y 로 90도 눕힌다.
-
-     collision 은 넣지 않는다. 주행 충돌 판정은 nav2 footprint 가 하고 URDF
-     collision 은 거기에 관여하지 않는다. 시각 확인이 목적이므로 보이는 것만 둔다. -->
-<xacro:property name="usonic_diameter" value="0.022" />
-<xacro:property name="usonic_length" value="0.020" />
-
-<xacro:macro name="usonic_visual">
-  <visual name="dyp_a22_body">
-    <origin xyz="${-usonic_length/2} 0 0" rpy="0 ${pi/2} 0"/>
-    <geometry>
-      <cylinder radius="${usonic_diameter/2}" length="${usonic_length}"/>
-    </geometry>
-    <material name="silver"/>
-  </visual>
-</xacro:macro>
-
-<link name="usonic_front_left">
-  <xacro:usonic_visual/>
-</link>
-<joint name="usonic_front_left_joint" type="fixed">
-  <origin xyz="${usonic_x - axle_offset_x} ${usonic_y} ${usonic_z}" rpy="0 0 0"/>
-  <parent link="base_link"/>
-  <child link="usonic_front_left"/>
-</joint>
-
-<link name="usonic_front_right">
-  <xacro:usonic_visual/>
-</link>
-<joint name="usonic_front_right_joint" type="fixed">
-  <origin xyz="${usonic_x - axle_offset_x} ${-usonic_y} ${usonic_z}" rpy="0 0 0"/>
-  <parent link="base_link"/>
-  <child link="usonic_front_right"/>
-</joint>
-
-<!-- ── 2026-09-23 초음파 6개 추가 → 8개 배치 (자리↔주소 실측표: devlog/2026-09-22-esp32-스마트핸들-이식.md) ──
-     아래 x/y 는 줄자 실측이 **아니라 차체 치수(footprint 주석)에서 추정한 값**이다 [미검증].
-     기준은 앞 센서와 같은 차체 중심이고, joint 에서 axle_offset_x 를 뺀다.
-       바퀴 옆(1·4번)      x = +0.154 (구동륜 축)          y = ±0.225 (차체 반폭)
-       뒷바퀴 옆(8·5번)    x = -0.252 (앞 캐스터 x 의 대칭 가정) y = ±0.225
-       후방(7·6번)         x = -0.305 (차체 뒷면)          y = ±0.107 (앞 센서와 같은 간격 가정)
-       높이는 전부 앞 센서와 같다고 가정(usonic_z).
-     yaw 는 센서가 보는 방향: 왼쪽 +90° / 오른쪽 -90° / 후방 180°. 부채꼴(Range)은 이
-     방향으로 그려지므로, RViz 에서 실물과 어긋나면 **줄자로 재서 이 값들을 고친다.**
-     link 이름은 user_guidance.yaml 의 ultrasonic_frame_ids 와 반드시 일치해야 한다. -->
-<xacro:property name="usonic_side_x"       value="0.154" />
-<xacro:property name="usonic_side_y"       value="0.225" />
-<xacro:property name="usonic_rear_wheel_x" value="-0.252" />
-<xacro:property name="usonic_rear_x"       value="-0.305" />
-
-<xacro:macro name="usonic_link" params="name x y yaw">
+     겉모양(visual)만 있다. collision 은 넣지 않는다 - 주행 충돌 판정은 nav2 footprint 가 한다.
+     하우징 meshes/dyp_a22.stl 은 CAD 부품을 재서 만든 캡슐이다(CAD 메시 아님):
+     앞면 31.4 x 16.1 mm(깊이 4), 몸통 34.8 x 17.7 mm(깊이 22.6), 테두리 47.3 mm(앞면 10~12 mm 뒤).
+     메시 x 0 = 앞면, 몸통은 -x 로 뻗는다.
+       side : 진동자가 캡슐 한쪽 끝에 있어 캡슐 중심이 센서 점에서 8.3 mm 옆(링크 y)에 있다 [mm].
+       out  : CAD 앞면이 차체 겉면보다 안쪽이면(앞 2개 2 mm) 겉면에 가려 안 보인다.
+              그림만 겉면 + 1 mm 까지 앞으로 민다 [mm]. 센서 점(TF)은 CAD 그대로다.
+              바퀴 옆 2개(1·4번)는 CAD 앞면(±0.2257)이 덮개 겉면(실측 ±0.225)과 거의 같은 면이라 겉면 + 1 mm 로 맞춘다. -->
+<xacro:macro name="usonic_link" params="name x y h yaw side out">
   <link name="${name}">
-    <xacro:usonic_visual/>
+    <visual name="dyp_a22">
+      <origin xyz="${out/1000.0} ${side/1000.0} 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://vica_description/meshes/dyp_a22.stl" scale="0.001 0.001 0.001"/>
+      </geometry>
+      <material name="sensor_black"><color rgba="0.05 0.05 0.05 1.0"/></material>
+    </visual>
+    <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(12-02 Isaac 6.0.1 검증) — 아주 작은 값을 둔다 -->
+    <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
   </link>
   <joint name="${name}_joint" type="fixed">
-    <origin xyz="${x - axle_offset_x} ${y} ${usonic_z}" rpy="0 0 ${yaw}"/>
+    <origin xyz="${x} ${y} ${h - base_link_height}" rpy="0 0 ${yaw*pi/180.0}"/>
     <parent link="base_link"/>
     <child link="${name}"/>
   </joint>
 </xacro:macro>
 
-<xacro:usonic_link name="usonic_left_wheel"       x="${usonic_side_x}"       y="${usonic_side_y}"  yaw="${pi/2}"/>   <!-- 1번 -->
-<xacro:usonic_link name="usonic_right_wheel"      x="${usonic_side_x}"       y="${-usonic_side_y}" yaw="${-pi/2}"/>  <!-- 4번 -->
-<xacro:usonic_link name="usonic_right_rear_wheel" x="${usonic_rear_wheel_x}" y="${-usonic_side_y}" yaw="${-pi/2}"/>  <!-- 5번 -->
-<xacro:usonic_link name="usonic_rear_right"       x="${usonic_rear_x}"       y="${-usonic_y}"      yaw="${pi}"/>     <!-- 6번 -->
-<xacro:usonic_link name="usonic_rear_left"        x="${usonic_rear_x}"       y="${usonic_y}"       yaw="${pi}"/>     <!-- 7번 -->
-<xacro:usonic_link name="usonic_left_rear_wheel"  x="${usonic_rear_wheel_x}" y="${usonic_side_y}"  yaw="${pi/2}"/>   <!-- 8번 -->
+<!--                    name                       x        y        h       yaw   side  out        채널 -->
+<xacro:usonic_link name="usonic_left_wheel"       x="0.0831"  y="0.2257"  h="0.0941" yaw="90"  side="-8.3" out="0.3"/>           <!-- 1번 -->
+<xacro:usonic_link name="usonic_front_left"       x="0.1490"  y="0.1068"  h="0.0947" yaw="0"   side="8.3"  out="3.0"/>           <!-- 2번 -->
+<xacro:usonic_link name="usonic_front_right"      x="0.1492"  y="-0.1063" h="0.0953" yaw="0"   side="-8.3" out="2.8"/>           <!-- 3번 -->
+<xacro:usonic_link name="usonic_right_wheel"      x="0.1001"  y="-0.2254" h="0.0956" yaw="-90" side="-8.3" out="0.6"/>           <!-- 4번 -->
+<xacro:usonic_link name="usonic_right_rear_wheel" x="-0.3932" y="-0.2008" h="0.0941" yaw="-90" side="-8.3" out="0.2"/>           <!-- 5번 -->
+<xacro:usonic_link name="usonic_rear_right"       x="-0.4595" y="-0.1068" h="0.0936" yaw="180" side="8.3"  out="0.5"/>           <!-- 6번 -->
+<xacro:usonic_link name="usonic_rear_left"        x="-0.4597" y="0.1063"  h="0.0929" yaw="180" side="-8.3" out="0.3"/>           <!-- 7번 -->
+<xacro:usonic_link name="usonic_left_rear_wheel"  x="-0.3935" y="0.2003"  h="0.0928" yaw="90"  side="8.3"  out="0.7"/>           <!-- 8번 -->
 
 <!-- 마스트 장착 기울기. 2026-08-29 실측으로 위 3.0도(camera_pitch)를 넣었다.
      이 값은 "이렇게 달자"는 설계값이 아니라 "실제로 이렇게 달려 있다"는 실측값이다.
@@ -488,5 +620,324 @@
   <origin xyz="0 0 0" rpy="-${pi/2} 0 -${pi/2}"/>
   <parent link="camera_link"/>
   <child  link="camera_optical_frame"/>
+</joint>
+<!-- ── 2026-12-02 매니퓰레이터 (엘리베이터 버튼 팔) ─────────────────────
+     모양·관절은 vica_arm.xacro(나노 원본 복사), 링크·관절 이름은 전부 arm_ 접두어.
+     arm_camera_link(손목 카메라)는 본체 D455 camera_link 와 다른 프레임이다.
+     장착 위치 x·y 는 나노 config/scene.yaml 의 mount 값(base_link 기준, 이미 구동륜 축 원점):
+       오른쪽 171.25 mm (10-16 줄자), 앞 범퍼 → 기둥 가운데 125 mm 뒤 (10-18 실측).
+     높이는 12-02 사용자 실측: 프레임 아래면 → 서보 11번 밑면 195 mm, → 서보 12번 축(arm_joint2) 240 mm.
+       vica_arm.xacro 의 link1 원점 → joint2 는 실측 45 mm 로 고쳤다(나노 원본 59.5 mm, 사용자 12-02 확인).
+       -> 서보 11번 밑면 = 프레임 아래면 + 195 mm, joint2 축 = + 240 mm 로 두 실측이 같이 맞는다.
+       앞 기둥·뒤 지지대는 프레임 오른쪽 옆면에 붙어 있다(12-02 사용자) -> 둘 다 프레임 아래면(지면 0.410)부터. 나노 scene.yaml mount z 0.225 + 원본 59.5 mm 로는 joint2 축이 지면 0.640, 실측은 0.650.
+     실물 팔 각도는 나노(도메인 77)에만 있다. NX 의 joint_state_publisher 는 홈 자세로 채운다
+     (robot_state.launch.py ARM_HOME). -->
+<xacro:property name="arm_mount_x" value="0.026" />
+<xacro:property name="arm_mount_y" value="-0.17125" />
+<xacro:property name="arm_mount_z" value="${body_top_z + frame_post_h - base_link_height}" />  <!-- 0.215 = 프레임 아래면 -->
+<xacro:property name="arm_joint2_above_frame" value="0.240" />  <!-- 프레임 아래면 → arm_joint2 축, 실측 -->
+<xacro:property name="arm_link1_to_joint2" value="0.045" />     <!-- vica_arm.xacro joint2 origin z (실측) -->
+<xacro:property name="arm_mount_yaw" value="0.0" />
+<!-- 앞 기둥: 좌우 58 x 앞뒤 40 mm (12-02 사용자 실측). 높이 = 240 - 45 = 195 mm (실측 195 와 일치). -->
+<xacro:property name="arm_pillar_h" value="${arm_joint2_above_frame - arm_link1_to_joint2}" />
+<xacro:property name="arm_pillar_x" value="0.040" />
+<xacro:property name="arm_pillar_y" value="0.058" />
+
+<link name="arm_pillar_link">
+  <visual>
+    <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
+    <geometry><box size="${arm_pillar_x} ${arm_pillar_y} ${arm_pillar_h}"/></geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="0 0 ${arm_pillar_h/2}" rpy="0 0 0"/>
+    <geometry><box size="${arm_pillar_x} ${arm_pillar_y} ${arm_pillar_h}"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="0 0 ${arm_pillar_h/2}"/>
+    <mass value="0.3"/>
+    <inertia ixx="1e-3" ixy="0" ixz="0" iyy="1e-3" iyz="0" izz="1e-4"/>
+  </inertial>
+</link>
+
+<joint name="arm_mount_joint" type="fixed">
+  <origin xyz="${arm_mount_x} ${arm_mount_y} ${arm_mount_z}" rpy="0 0 ${arm_mount_yaw}"/>
+  <parent link="base_link"/>
+  <child link="arm_pillar_link"/>
+</joint>
+
+<joint name="arm_pillar_to_base" type="fixed">
+  <origin xyz="0 0 ${arm_pillar_h}" rpy="0 0 0"/>
+  <parent link="arm_pillar_link"/>
+  <child link="arm_link1"/>
+</joint>
+
+<xacro:vica_arm prefix="arm_" />
+
+<!-- 팔 뒤 지지대: 40 x 40 mm, 프레임 옆면에 붙어 프레임 아래면부터 238 mm -> 지면 0.405 ~ 0.643.
+     앞 기둥 중심에서 220 mm 뒤(12-02 사용자 실측). 좌우는 앞 기둥과 같은 줄로 둔 추정 [미측정].
+     홈 자세(접힘)의 위팔이 이 위에 얹힌다. -->
+<xacro:property name="arm_rest_h" value="0.238" />
+<xacro:property name="arm_rest_gap_x" value="0.220" />
+
+<link name="arm_rest_link">
+  <visual>
+    <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
+    <geometry><box size="0.040 0.040 ${arm_rest_h}"/></geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="0 0 ${arm_rest_h/2}" rpy="0 0 0"/>
+    <geometry><box size="0.040 0.040 ${arm_rest_h}"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="0 0 ${arm_rest_h/2}"/>
+    <mass value="${arm_rest_mass}"/>
+    <inertia ixx="${arm_rest_mass/12*(0.04**2 + arm_rest_h**2)}" ixy="0" ixz="0"
+             iyy="${arm_rest_mass/12*(0.04**2 + arm_rest_h**2)}" iyz="0"
+             izz="${arm_rest_mass/12*(2*0.04**2)}"/>
+  </inertial>
+</link>
+
+<joint name="arm_rest_joint" type="fixed">
+  <origin xyz="${arm_mount_x - arm_rest_gap_x} ${arm_mount_y} ${arm_mount_z}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="arm_rest_link"/>
+</joint>
+
+<!-- 판·프로파일 박스(visual+collision) — 상부 프레임이 쓴다 -->
+<xacro:macro name="frame_box" params="x y z sx sy sz">
+  <visual>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+  </collision>
+</xacro:macro>
+
+<!-- ── 2026-12-02 상부 프레임 (팔·짐칸 받침) ──────────────────────────
+     사용자 실측(12-02): 라이다가 달린 차체 윗면 지면 0.350 m, 그 위 기둥 55 mm, 그 위에
+     3030 알루미늄 프로파일 사각 프레임 앞뒤 500 x 좌우 305 mm 가 차체 가운데에 얹혀 있다.
+     -> 프레임 아래면 지면 0.405, 윗면 0.435 m. 차체 가운데 = CAD 원점 = base_link x -axle_offset_x.
+     기둥은 프레임 네 모서리 아래 30 x 30 mm 로 둔 추정이다 [위치·단면 미측정].
+     차체 메시(base_link_mast.stl) 윗면은 0.363 m 라 실측 0.350 보다 1.3 cm 높다 — 메시는 그대로 둔다.
+     팔 앞 기둥·뒤 지지대는 프레임 오른쪽 옆면(-0.1525)에 붙는다. -->
+<!-- 프레임 치수 property 는 파일 위쪽(질량 맞춤 아래)에 있다 — 팔 장착 높이가 먼저 쓴다. -->
+
+
+<!-- top_frame_link 원점 = 프레임 아래면 가운데(지면 0.405) -->
+<link name="top_frame_link">
+  <!-- 앞뒤 방향 프로파일 2개(좌·우) -->
+  <xacro:frame_box x="0" y="${frame_wid/2 - frame_bar/2}" z="${frame_bar/2}" sx="${frame_len}" sy="${frame_bar}" sz="${frame_bar}"/>
+  <xacro:frame_box x="0" y="${-frame_wid/2 + frame_bar/2}" z="${frame_bar/2}" sx="${frame_len}" sy="${frame_bar}" sz="${frame_bar}"/>
+  <!-- 좌우 방향 프로파일 2개(앞·뒤), 앞뒤 프로파일 사이 -->
+  <xacro:frame_box x="${frame_len/2 - frame_bar/2}" y="0" z="${frame_bar/2}" sx="${frame_bar}" sy="${frame_wid - 2*frame_bar}" sz="${frame_bar}"/>
+  <xacro:frame_box x="${-frame_len/2 + frame_bar/2}" y="0" z="${frame_bar/2}" sx="${frame_bar}" sy="${frame_wid - 2*frame_bar}" sz="${frame_bar}"/>
+  <!-- 기둥 4개 (모서리 추정) -->
+  <xacro:frame_box x="${frame_len/2 - frame_bar/2}" y="${frame_wid/2 - frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <xacro:frame_box x="${frame_len/2 - frame_bar/2}" y="${-frame_wid/2 + frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <xacro:frame_box x="${-frame_len/2 + frame_bar/2}" y="${frame_wid/2 - frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <xacro:frame_box x="${-frame_len/2 + frame_bar/2}" y="${-frame_wid/2 + frame_bar/2}" z="${-frame_post_h/2}" sx="${frame_bar}" sy="${frame_bar}" sz="${frame_post_h}"/>
+  <inertial>
+    <origin xyz="0 0 ${frame_bar/2}" rpy="0 0 0"/>
+    <mass value="${top_frame_mass}"/>
+    <inertia ixx="${top_frame_mass/12*(frame_wid**2 + frame_bar**2)}" ixy="0" ixz="0"
+             iyy="${top_frame_mass/12*(frame_len**2 + frame_bar**2)}" iyz="0"
+             izz="${top_frame_mass/12*(frame_len**2 + frame_wid**2)}"/>
+  </inertial>
+</link>
+
+<joint name="top_frame_joint" type="fixed">
+  <origin xyz="${-axle_offset_x} 0 ${body_top_z + frame_post_h - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="top_frame_link"/>
+</joint>
+
+<!-- ── 2026-12-02 마스트 기둥·손잡이 하우징·손잡이 ───────────────────────
+     기둥 앞뒤 위치는 camera_x 실측(카메라 중심 base_link -0.379)에서 D455 두께 26 mm 를 더해
+     앞면 -0.392, 뒷면 -0.432 로 잡았다(옛 메시 기둥 위치와 일치). 단면 40 x 40, 가운데선 위.
+     기둥 윗끝 1.155 m = CAD 윗마개(1.206)를 D455 실측 높이(0.978, CAD 1.029)에 맞춰 51 mm 내린 값.
+     사용자 기억 "기둥 전체 1.17 m"(12-04)와 15 mm 차이 [미측정].
+     손잡이 = handle.ver5.stl(12-02 사용자 설계 파일, mm). 세운 고리·굵은 막대 위, 목은 수평 —
+     STL 머리 축이 막대에 대해 24.4 도 꺾여 있어 rpy (90°, -24.4°, 0) 로 세우면 막대가 뒤로 24.8 도 내려간다(사진과 일치).
+     사용자 실측(12-02): 기둥 뒷면 -> 손잡이 끝 210 mm(CAD 218 mm). 함께 잰 1.17 m 는 손잡이 윗면이 아니라
+     기둥 전체 높이로 보여(사용자 12-04) 손잡이 윗면은 CAD 위치 1.056 m 로 둔다.
+     손잡이만 리니어 모터로 위아래 움직이고 D455 는 기둥에 고정(사용자 12-04). URDF 는 CAD 높이 한 곳으로 고정.
+     하우징 = 기둥 뒷면 ~ 손잡이 목 끝(51 mm) 을 채우는 박스. 좌우 110·높이 140 mm·손잡이 좌우 -36 mm 는
+     사진에서 읽은 추정 [미측정]. -->
+<xacro:property name="mast_front_x" value="-0.392" />
+<xacro:property name="mast_back_x" value="-0.432" />
+<xacro:property name="mast_side" value="0.040" />
+<xacro:property name="mast_top_z" value="1.155" />
+<xacro:property name="handle_top_z" value="1.056" />
+<xacro:property name="handle_reach" value="0.210" />
+<xacro:property name="handle_y" value="-0.036" />
+<!-- handle_ver5.stl 을 rpy 로 돌린 뒤의 범위(m): 뒤 끝 x -0.115, 목 끝 x +0.044, 맨 위 z +0.014 -->
+<xacro:property name="handle_stl_rear" value="-0.115" />
+<xacro:property name="handle_stl_front" value="0.044" />
+<xacro:property name="handle_stl_top" value="0.014" />
+<xacro:property name="handle_x" value="${mast_back_x - handle_reach - handle_stl_rear}" />
+<xacro:property name="handle_z" value="${handle_top_z - handle_stl_top}" />
+<xacro:property name="housing_rear_x" value="${handle_x + handle_stl_front}" />
+<xacro:property name="housing_w" value="0.110" />
+<xacro:property name="housing_h" value="0.140" />
+
+<link name="mast_link">
+  <xacro:unless value="${cad_mast}">
+  <xacro:frame_box x="0" y="0" z="${(mast_top_z - body_top_z)/2}" sx="${mast_side}" sy="${mast_side}" sz="${mast_top_z - body_top_z}"/>
+  </xacro:unless>
+  <xacro:if value="${cad_mast}">
+    <xacro:cad_visual name="mast" mat="vica_white" rgb="0.90 0.90 0.90"/>
+    <collision>
+      <origin xyz="0 0 ${(mast_top_z - body_top_z)/2}" rpy="0 0 0"/>
+      <geometry><box size="${mast_side} ${mast_side} ${mast_top_z - body_top_z}"/></geometry>
+    </collision>
+  </xacro:if>
+  <inertial>
+    <origin xyz="0 0 ${(mast_top_z - body_top_z)/2}"/>
+    <mass value="${mast_mass}"/>
+    <inertia ixx="${mast_mass/12*(mast_side**2 + (mast_top_z - body_top_z)**2)}" ixy="0" ixz="0"
+             iyy="${mast_mass/12*(mast_side**2 + (mast_top_z - body_top_z)**2)}" iyz="0"
+             izz="${mast_mass/12*(2*mast_side**2)}"/>
+  </inertial>
+</link>
+<joint name="mast_joint" type="fixed">
+  <origin xyz="${(mast_front_x + mast_back_x)/2} 0 ${body_top_z - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="mast_link"/>
+</joint>
+
+<!-- 하우징: 기둥을 감싸며 손잡이 목까지. 원점 = 박스 가운데 -->
+<link name="handle_housing_link">
+  <xacro:unless value="${cad_mast}">
+  <visual>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  </xacro:unless>
+  <collision>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <geometry><box size="${mast_front_x - housing_rear_x} ${housing_w} ${housing_h}"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="0 0 0"/>
+    <mass value="${handle_housing_mass}"/>
+    <inertia ixx="${handle_housing_mass/12*(housing_w**2 + housing_h**2)}" ixy="0" ixz="0"
+             iyy="${handle_housing_mass/12*((mast_front_x - housing_rear_x)**2 + housing_h**2)}" iyz="0"
+             izz="${handle_housing_mass/12*((mast_front_x - housing_rear_x)**2 + housing_w**2)}"/>
+  </inertial>
+</link>
+<joint name="handle_housing_joint" type="fixed">
+  <origin xyz="${(mast_front_x + housing_rear_x)/2} ${handle_y} ${handle_z - 0.020 - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="handle_housing_link"/>
+</joint>
+
+<link name="handle_link">
+  <xacro:if value="${cad_mast}">
+    <xacro:cad_visual name="handle" mat="vica_white" rgb="0.90 0.90 0.90"/>
+  </xacro:if>
+  <xacro:unless value="${cad_mast}">
+  <visual>
+    <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
+    <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  </xacro:unless>
+  <collision>
+    <origin xyz="0 0 0" rpy="${pi/2} -0.42586 0"/>
+    <geometry><mesh filename="package://vica_description/meshes/handle_ver5.stl" scale="0.001 0.001 0.001"/></geometry>
+  </collision>
+  <inertial>
+    <origin xyz="-0.035 0 -0.040"/>
+    <mass value="${handle_mass}"/>
+    <inertia ixx="2e-4" ixy="0" ixz="0" iyy="6e-4" iyz="0" izz="5e-4"/>
+  </inertial>
+</link>
+<joint name="handle_joint" type="fixed">
+  <origin xyz="${handle_x} ${handle_y} ${handle_z - base_link_height}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="handle_link"/>
+</joint>
+
+<!-- ── 2026-12-02 짐칸 (윗면 열린 상자) ──────────────────────────────
+     나노 config/scene.yaml cargo_bin 값(base_link 기준): 300 x 420 x 160 mm(420 이 앞뒤, 10-16 사용자 실측),
+     중심 (-0.123, 0.008, 0.335) -> 바닥 지면 0.445 m. 앞면은 범퍼에서 64 mm 뒤(10-18 실측).
+     cargo_link 원점 = 짐칸 바닥 아래면 가운데. 벽 두께 5 mm 는 추정값이다 [미측정].
+     질량 = 빈 짐칸 0.5 kg(사용자) + cargo_mass. 관성은 속이 찬 상자 근사, 무게중심은 상자 가운데. -->
+<xacro:property name="cargo_x" value="-0.123" />
+<xacro:property name="cargo_y" value="0.008" />
+<!-- 짐칸 높이(12-02 사용자 실측): 프레임 윗면 위 슬라이딩 체결부 20 mm 위에 짐칸 바닥. scene.yaml 의 0.445 대신 이 값. -->
+<xacro:property name="cargo_mount_h" value="0.020" />
+<xacro:property name="cargo_z_bottom" value="${body_top_z + frame_post_h + frame_bar + cargo_mount_h - base_link_height}" />
+<xacro:property name="cargo_len" value="0.420" />
+<xacro:property name="cargo_wid" value="0.300" />
+<xacro:property name="cargo_hgt" value="0.160" />
+<xacro:property name="cargo_wall" value="0.005" />
+<xacro:property name="cargo_mass_total" value="${cargo_shell_mass + float($(arg cargo_mass))}" />
+
+<xacro:macro name="cargo_panel" params="x y z sx sy sz">
+  <visual>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+    <material name="vica_white"><color rgba="0.90 0.90 0.90 1.0"/></material>
+  </visual>
+  <collision>
+    <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+  </collision>
+</xacro:macro>
+
+<!-- 짐칸 슬라이딩 체결부(cargo_mount_h 20 mm 를 채운다). 2026-12-04 하드웨어 CAD 값(조각 c275·c276 레일, c277~c281 판).
+     레일 2개: 길이 313 x 폭 53 x 높이 20 mm, 중심 y ±0.1274, x -0.270~0.043 (구동륜 축 기준) - 프레임 긴 바(y ±0.1375) 위.
+     가운데 판: 309 x 201 x 15 mm, x -0.268~0.041, 윗면은 레일 윗면과 같다.
+     높이는 우리 실측(프레임 윗면 0.440, 짐칸 바닥 0.460)에 맞췄다. CAD 는 0.443 / 0.453 으로 몇 mm 다르다.
+     cargo_link 원점(짐칸 바닥 아래면 가운데) 기준이라 x·y 에서 cargo_x·cargo_y 를 뺀다. 질량은 따로 더하지 않는다. -->
+<xacro:property name="cargo_rail_x0" value="-0.270" />
+<xacro:property name="cargo_rail_x1" value="0.043" />
+<xacro:property name="cargo_rail_y" value="0.1274" />
+<xacro:property name="cargo_rail_w" value="0.053" />
+<xacro:property name="cargo_plate_x0" value="-0.268" />
+<xacro:property name="cargo_plate_x1" value="0.041" />
+<xacro:property name="cargo_plate_w" value="0.201" />
+<xacro:property name="cargo_plate_t" value="0.015" />
+
+<link name="cargo_link">
+  <!-- 체결부: 레일 2개 + 가운데 판(위 주석) -->
+  <xacro:cargo_panel x="${(cargo_rail_x0 + cargo_rail_x1)/2 - cargo_x}" y="${cargo_rail_y - cargo_y}" z="${-cargo_mount_h/2}"
+                     sx="${cargo_rail_x1 - cargo_rail_x0}" sy="${cargo_rail_w}" sz="${cargo_mount_h}"/>
+  <xacro:cargo_panel x="${(cargo_rail_x0 + cargo_rail_x1)/2 - cargo_x}" y="${-cargo_rail_y - cargo_y}" z="${-cargo_mount_h/2}"
+                     sx="${cargo_rail_x1 - cargo_rail_x0}" sy="${cargo_rail_w}" sz="${cargo_mount_h}"/>
+  <xacro:cargo_panel x="${(cargo_plate_x0 + cargo_plate_x1)/2 - cargo_x}" y="${-cargo_y}" z="${-cargo_plate_t/2}"
+                     sx="${cargo_plate_x1 - cargo_plate_x0}" sy="${cargo_plate_w}" sz="${cargo_plate_t}"/>
+  <!-- 바닥 -->
+  <xacro:cargo_panel x="0" y="0" z="${cargo_wall/2}" sx="${cargo_len}" sy="${cargo_wid}" sz="${cargo_wall}"/>
+  <!-- 앞·뒤 벽 -->
+  <xacro:cargo_panel x="${cargo_len/2 - cargo_wall/2}" y="0" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_wall}" sy="${cargo_wid}" sz="${cargo_hgt - cargo_wall}"/>
+  <xacro:cargo_panel x="${-cargo_len/2 + cargo_wall/2}" y="0" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_wall}" sy="${cargo_wid}" sz="${cargo_hgt - cargo_wall}"/>
+  <!-- 왼쪽·오른쪽 벽 -->
+  <xacro:cargo_panel x="0" y="${cargo_wid/2 - cargo_wall/2}" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_len - 2*cargo_wall}" sy="${cargo_wall}" sz="${cargo_hgt - cargo_wall}"/>
+  <xacro:cargo_panel x="0" y="${-cargo_wid/2 + cargo_wall/2}" z="${cargo_wall + (cargo_hgt - cargo_wall)/2}"
+                     sx="${cargo_len - 2*cargo_wall}" sy="${cargo_wall}" sz="${cargo_hgt - cargo_wall}"/>
+  <inertial>
+    <origin xyz="0 0 ${cargo_hgt/2}" rpy="0 0 0"/>
+    <mass value="${cargo_mass_total}"/>
+    <inertia ixx="${cargo_mass_total/12*(cargo_wid**2 + cargo_hgt**2)}" ixy="0" ixz="0"
+             iyy="${cargo_mass_total/12*(cargo_len**2 + cargo_hgt**2)}" iyz="0"
+             izz="${cargo_mass_total/12*(cargo_len**2 + cargo_wid**2)}"/>
+  </inertial>
+</link>
+
+<joint name="cargo_joint" type="fixed">
+  <origin xyz="${cargo_x} ${cargo_y} ${cargo_z_bottom}" rpy="0 0 0"/>
+  <parent link="base_link"/>
+  <child link="cargo_link"/>
 </joint>
 </robot>

@@ -45,7 +45,7 @@ def test_default_distance_is_the_agreed_value():
 
     run85: 중간 재측정 뒤 다리가 목표보다 −0.01~+0.09 m 에 섰다(1.09~1.19 m) — "좀 멀다".
     """
-    assert DEFAULT_APPROACH_DISTANCE_M == 1.0
+    assert DEFAULT_APPROACH_DISTANCE_M == 1.05  # 2026-12-04 손잡이 재실측(외접 0.643) 뒤 1.0 -> 1.05
 
 
 def test_default_distance_clears_geometry_lower_bound():
@@ -58,7 +58,7 @@ def test_default_distance_clears_geometry_lower_bound():
         CIRCUMSCRIBED_RADIUS_M + PERSON_BODY_RADIUS_M + APPROACH_GOAL_TOLERANCE_M
     )
     assert DEFAULT_APPROACH_DISTANCE_M > lower_bound
-    assert DEFAULT_APPROACH_DISTANCE_M - lower_bound == pytest.approx(0.08)
+    assert DEFAULT_APPROACH_DISTANCE_M - lower_bound == pytest.approx(0.057)  # 1.05 - (0.643 + 0.25 + 0.10)
 
 
 def test_default_distance_also_clears_driving_tolerance():
@@ -70,7 +70,7 @@ def test_default_distance_also_clears_driving_tolerance():
     lower_bound = (
         CIRCUMSCRIBED_RADIUS_M + PERSON_BODY_RADIUS_M + DRIVING_GOAL_TOLERANCE_M
     )
-    assert DEFAULT_APPROACH_DISTANCE_M - lower_bound == pytest.approx(0.03)
+    assert DEFAULT_APPROACH_DISTANCE_M - lower_bound == pytest.approx(0.007)  # 1.05 - (0.643 + 0.25 + 0.15)
 
 
 def test_default_distance_clears_the_spin_sweep():
@@ -81,37 +81,37 @@ def test_default_distance_clears_the_spin_sweep():
     사람 몸 반경까지 넣은 보수적 여유(0.13 m)다.
     """
     sweep = CIRCUMSCRIBED_RADIUS_M + 0.05
-    assert DEFAULT_APPROACH_DISTANCE_M - (sweep + PERSON_BODY_RADIUS_M) == pytest.approx(0.13)
+    assert DEFAULT_APPROACH_DISTANCE_M - (sweep + PERSON_BODY_RADIUS_M) == pytest.approx(0.107)  # 1.05 - (0.693 + 0.25)
 
 
 # ---- 정상 케이스 (손으로 검산되는 값) ----------------------------------------
 
 
 def test_robot_due_east_of_person():
-    """P(0,0) 동쪽 3 m 에 로봇 -> goal 은 (1.0, 0), 서쪽(180도)을 본다."""
+    """P(0,0) 동쪽 3 m 에 로봇 -> goal 은 (1.05, 0), 서쪽(180도)을 본다."""
     goal = approach_goal(person=pose(0.0, 0.0), robot=pose(3.0, 0.0))
-    assert goal.x == pytest.approx(1.0)
+    assert goal.x == pytest.approx(1.05)
     assert goal.y == pytest.approx(0.0)
     assert goal.yaw_deg == pytest.approx(180.0)
 
 
 def test_robot_due_north_of_person():
-    """P(0,0) 북쪽 3 m 에 로봇 -> goal 은 (0, 1.0), 남쪽(-90도)을 본다."""
+    """P(0,0) 북쪽 3 m 에 로봇 -> goal 은 (0, 1.05), 남쪽(-90도)을 본다."""
     goal = approach_goal(person=pose(0.0, 0.0), robot=pose(0.0, 3.0))
     assert goal.x == pytest.approx(0.0)
-    assert goal.y == pytest.approx(1.0)
+    assert goal.y == pytest.approx(1.05)
     assert goal.yaw_deg == pytest.approx(-90.0)
 
 
 def test_three_four_five_triangle():
     """P(1,1) - R(4,5) 는 3-4-5 삼각형이라 |R-P| = 5, 단위벡터 (0.6, 0.8) 이다.
 
-    goal = (1 + 0.6*1.0, 1 + 0.8*1.0) = (1.6, 1.8)
-    yaw  = atan2(1-1.8, 1-1.6) = atan2(-0.8, -0.6) = -126.87도
+    goal = (1 + 0.6*1.05, 1 + 0.8*1.05) = (1.63, 1.84)
+    yaw  = atan2(1-1.84, 1-1.63) = atan2(-0.8, -0.6) = -126.87도
     """
     goal = approach_goal(person=pose(1.0, 1.0), robot=pose(4.0, 5.0))
-    assert goal.x == pytest.approx(1.6)
-    assert goal.y == pytest.approx(1.8)
+    assert goal.x == pytest.approx(1.63)
+    assert goal.y == pytest.approx(1.84)
     assert goal.yaw_deg == pytest.approx(-126.8699, abs=1e-3)
 
 

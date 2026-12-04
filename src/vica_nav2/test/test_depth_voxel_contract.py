@@ -36,17 +36,20 @@ from pathlib import Path
 import yaml
 
 # ── URDF 정본에서 온 값 (vica_description/urdf/VICA.xacro) ────────────────
-BASE_LINK_Z = 0.190
+# 2026-12-04 base_link 를 바퀴 축 중심으로 내림 0.190 -> 0.065. 카메라 지면 높이는 그대로.
+BASE_LINK_Z = 0.065
 # 2026-08-30 카메라 재장착으로 0.835 -> 0.855 (지면 1.045 m, 줄자 실측).
 # 탈부착하면 이 값과 CAMERA_PITCH_DEG 를 함께 다시 잰다.
 # 2026-10-24 재측정 0.855 -> 0.788 (지면 0.978 m, 바닥평면 RANSAC 4회 + 줄자 0.98 m).
-CAMERA_Z_IN_BASE = 0.788
-CAMERA_HEIGHT = BASE_LINK_Z + CAMERA_Z_IN_BASE      # 지면 0.978 m
+# 2026-12-04 부터 URDF 는 지면 높이(camera_height)를 적고 camera_z 는 거기서 base_link 높이를 뺀다.
+CAMERA_HEIGHT = 0.978                               # 지면 0.978 m
+CAMERA_Z_IN_BASE = round(CAMERA_HEIGHT - BASE_LINK_Z, 3)   # 0.913
 # 마스트가 실제로 기운 각도(음수 = 위로 들림). 2026-08-29 바닥평면 RANSAC
 # 4회 실측(3.05 / 2.88 / 3.16 / 3.06 -> 3.04 +- 0.14).
 # 부호 주의: 측정기의 양수는 "URDF 보다 위로 들렸다"는 뜻이라 URDF pitch 에는
 # 뒤집어 넣는다. 처음에 +0.0524 를 넣었더니 오차가 두 배가 되어 확정했다.
-CAMERA_PITCH_DEG = -0.71   # 2026-08-30 재장착 후. 음수 = 위로 (URDF 와 같은 부호)
+# 2026-12-03 재측정: URDF 기준 잔여 +0.81 도 -> -0.71 - 0.81 = -1.52 (6장 x 4회, 편차 0.02).
+CAMERA_PITCH_DEG = -1.52   # 2026-12-03. 음수 = 위로 (URDF 와 같은 부호)
 
 # 마운트 오차 + 주행 중 피칭. 이보다 크게 흔들린다면 파라미터가 아니라 기구로
 # 풀 문제다.
@@ -152,8 +155,11 @@ def test_camera_geometry_matches_the_urdf():
     """이 파일의 계산이 딛고 선 기하가 URDF 와 어긋나면 알려준다."""
     urdf = (Path(__file__).parents[2] / 'vica_description' / 'urdf'
             / 'VICA.xacro').read_text(encoding='utf-8', errors='ignore')
-    assert f'"camera_z" value="{CAMERA_Z_IN_BASE}"' in urdf, (
-        'URDF 의 camera_z 가 바뀌었다. 띠의 높이를 다시 정하라.'
+    assert f'"camera_height" value="{CAMERA_HEIGHT}"' in urdf, (
+        'URDF 의 camera_height 가 바뀌었다. 띠의 높이를 다시 정하라.'
+    )
+    assert f'"base_link_height" value="{BASE_LINK_Z}"' in urdf, (
+        'URDF 의 base_link_height 가 바뀌었다. 카메라가 base_link 기준으로 어디 있는지 다시 계산하라.'
     )
     rad = math.radians(CAMERA_PITCH_DEG)
     assert f'"camera_pitch" value="{rad:.4f}"' in urdf, (

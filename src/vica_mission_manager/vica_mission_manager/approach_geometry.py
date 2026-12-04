@@ -60,7 +60,8 @@ from .mission_logic import Pose2D
 # 현재 footprint 의 외접원 반경(padding 제외). nav2_params.yaml 과 같은 값이어야 한다.
 # 2026-10-10 0.4962 -> 0.570: base_link 를 앞 구동축으로 옮긴 뒤 꼬리 (−0.569, ±0.035).
 # 계산에는 쓰지 않고 1.1 m 의 근거 시험(test_approach_geometry)에만 쓴다.
-CIRCUMSCRIBED_RADIUS_M = 0.570
+# 2026-12-04 0.570 -> 0.643: 손잡이 재실측으로 footprint 꼬리 (−0.642, ±0.035).
+CIRCUMSCRIBED_RADIUS_M = 0.643
 
 # 사람 몸 반경(어깨 폭 기준). 사람은 costmap 에 없으므로 이 수치는 계산으로만 지킨다.
 PERSON_BODY_RADIUS_M = 0.25
@@ -75,7 +76,9 @@ DRIVING_GOAL_TOLERANCE_M = 0.15
 # 되자(1.09~1.19 m) "좀 멀다". 1.0 이면 다리 약 0.99~1.09 m — "네" 뒤 회전의 손잡이 꼬리 원(padding
 # 포함 0.62 m)까지 0.37 m 남는다. 지팡이를 다리보다 0.37 m 앞에 짚으면(run84 D) 0.62~0.72 m 라
 # 장애물로 찍히면 회전이 막힐 수 있다 — 그때는 1.1 로 되돌린다.
-DEFAULT_APPROACH_DISTANCE_M = 1.0
+# 2026-12-04 1.0 -> 1.05(사용자 결정): 손잡이 재실측으로 외접 0.570 -> 0.643. 1.0 이면 일반 도착 판정(0.15)
+# 기준 여유가 -0.043 m 로 미달이라 1.05 로 올린다. 여유: 접근 판정 +0.057 · 일반 판정 +0.007 · 회전 원 +0.107 m.
+DEFAULT_APPROACH_DISTANCE_M = 1.05
 
 # 이 거리 미만이면 사람-로봇 방향이 잡음이라 계산을 포기한다.
 # D455 depth 정밀도는 cm 단위이므로 1 mm 미만의 간격은 실측이 아니라 고장이다.

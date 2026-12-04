@@ -9,4 +9,9 @@
   <color rgba="0.70 0.70 0.70 1.0"/>
 </material>
 
+<!-- 센서 겉면(초음파 DYP-A22 하우징): 무광 검정 -->
+<material name="sensor_black">
+  <color rgba="0.05 0.05 0.05 1.0"/>
+</material>
+
 </robot>

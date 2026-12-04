@@ -24,6 +24,16 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
+# 팔 관절 기본 자세 = 나노 SRDF group_state "home"(2026-11-25 실측, 접힌 자세).
+# 실물 팔 각도는 나노(도메인 77)에만 있어 여기선 반영되지 않는다. 화면 그림용 고정값이다.
+ARM_HOME = {
+    "zeros.arm_joint1": 0.016,
+    "zeros.arm_joint2": -1.535,
+    "zeros.arm_joint3": 1.540,
+    "zeros.arm_joint4": 0.724,
+}
+
+
 def generate_launch_description():
     pkg_share = get_package_share_directory("vica_description")
     default_model = os.path.join(pkg_share, "urdf", "VICA.xacro")
@@ -58,14 +68,14 @@ def generate_launch_description():
         Node(
             package="joint_state_publisher",
             executable="joint_state_publisher",
-            parameters=[robot_description],
+            parameters=[robot_description, ARM_HOME],
             condition=UnlessCondition(gui),
             output="screen",
         ),
         Node(
             package="joint_state_publisher_gui",
             executable="joint_state_publisher_gui",
-            parameters=[robot_description],
+            parameters=[robot_description, ARM_HOME],
             condition=IfCondition(gui),
             output="screen",
         ),
