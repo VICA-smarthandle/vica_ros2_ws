@@ -13,8 +13,9 @@
 # 장애물(의자 다리 등)이 안 보이면 내린다.
 #
 # esdf_slice_max_height는 0.5였고, 그 위는 어떤 센서도 보지 않는 사각지대였다.
-#   로봇 최고점 0.863 m: base_link.stl 실측 z 상한 0.714(STL 로컬)에 collision
-#                        origin -0.041과 base_footprint->base_link +0.190을 적용한 값
+#   로봇 최고점 0.863 m: 2026-07 당시 base_link.stl 기준(그때 base_link 지면 0.190).
+#                        2026-12-04 지금 URDF 최고점은 마스트 윗끝 1.155 m 다 — nvblox 는 운영에서
+#                        쓰지 않으므로 값은 그대로 두고, 다시 쓸 때 test_slice_height_contract 가 알린다
 #   LiDAR      0.382 m : 단일 평면. 테이블 상판을 보지 못하고 다리만 본다
 #   카메라     0.320 m
 # 즉 0.50~0.86 m에 있는 테이블 상판(0.70~0.75)·선반·벽 돌출물은 아무도 보지 못해

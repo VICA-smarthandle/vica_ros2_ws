@@ -382,7 +382,10 @@
       <origin xyz="0 0.028 0" rpy="${-pi/2} 0 ${-pi/2}"/>
     </joint>
 
-    <link name="${prefix}camera_depth_optical_frame"/>
+    <link name="${prefix}camera_depth_optical_frame">
+      <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(VICA.xacro tiny_links_mass 에 포함) -->
+      <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
+    </link>
 
     <!-- 색(RGB) 카메라. 하우징 중심에서 오른쪽(-y) 3 mm — 마주본 상태 왼쪽끝~RGB 42, 중심 45.
          드라이버를 depth_registration 으로 띄우면 깊이 영상도 이 프레임으로 나온다(2026-10-15 실측,
@@ -394,7 +397,10 @@
       <origin xyz="0 0.003 0" rpy="${-pi/2} 0 ${-pi/2}"/>
     </joint>
 
-    <link name="${prefix}camera_color_optical_frame"/>
+    <link name="${prefix}camera_color_optical_frame">
+      <!-- Isaac 은 inertial 없는 링크를 1 kg 으로 잡는다(VICA.xacro tiny_links_mass 에 포함) -->
+      <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
+    </link>
 
     <joint name="${prefix}end_effector_joint" type="fixed">
       <parent link="${prefix}link5"/>

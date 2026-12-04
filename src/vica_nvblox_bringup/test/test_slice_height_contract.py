@@ -6,22 +6,23 @@
 최고점은 0.86 m라 상부가 그대로 들이받는다.
 
 이 테스트는 slice 상한이 로봇 최고점 아래로 다시 내려가는 회귀를 막는다.
+
+2026-12-04: nvblox 는 운영에서 쓰지 않는다(08-28 local costmap 에서 뺌, global 은
+07-30). 그래서 nvblox_layer 가 어느 costmap plugins 에도 없으면 높이 계약은 건너뛴다.
+다시 넣는 순간 계약이 살아나고, 그때 로봇 최고점(마스트 1.155 m)이 slice 상한
+0.9 m 보다 높다는 것을 바로 알려 준다.
 """
 import re
-import struct
 from pathlib import Path
 
 import pytest
 import yaml
 
-
-# base_link.stl은 mm 단위이고 URDF에서 scale 0.001로 쓰인다.
-STL_SCALE = 0.001
-
 # 실측 TF(base_footprint 기준). 이 둘만으로는 로봇 상부를 볼 수 없다는 것이
 # 이 계약의 전제다.
 LASER_Z = 0.382
-CAMERA_Z = 0.320
+# 2026-12-04 0.320 -> 0.978: 카메라는 08-18 마스트로 옮겨 지면 0.978 m(VICA.xacro camera_height).
+CAMERA_Z = 0.978
 
 
 def _repo_src():
@@ -59,35 +60,31 @@ def _mapper(name):
     return _overrides()['/**']['ros__parameters'][name]
 
 
-def _stl_path():
-    return _repo_src() / 'vica_description' / 'meshes' / 'base_link.stl'
+def _nvblox_in_costmaps():
+    """nav2_params.yaml 의 local·global costmap plugins 에 nvblox_layer 가 있는가."""
+    path = _repo_src() / 'vica_nav2' / 'config' / 'nav2_params.yaml'
+    params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    for costmap in ('local_costmap', 'global_costmap'):
+        plugins = params[costmap][costmap]['ros__parameters'].get('plugins', [])
+        if 'nvblox_layer' in plugins:
+            return True
+    return False
 
 
 def _robot_top_from_floor():
-    """base_link.stl에서 바닥 기준 로봇 최고점을 m 단위로 계산한다."""
-    data = _stl_path().read_bytes()
-    triangle_count = struct.unpack('<I', data[80:84])[0]
-    max_z = -1e9
-    for i in range(triangle_count):
-        base = 84 + i * 50
-        for vertex in range(3):
-            off = base + 12 + vertex * 12 + 8  # x, y 건너뛰고 z
-            z = struct.unpack('<f', data[off:off + 4])[0]
-            max_z = max(max_z, z * STL_SCALE)
-    # collision origin이 xyz="0 0 -body_center_z"이므로 STL z에서 그만큼 내려간
-    # 값이 옛 base_link(지면 0.19) 좌표다. 2026-12-04 base_link를 바퀴 축(0.065)으로
-    # 내리면서 이 STL은 legacy_base_z 기준으로 놓인다. 바닥 기준은 legacy_base_z를 더한다.
-    return (
-        max_z
-        - _xacro_property('body_center_z')
-        + _xacro_property('legacy_base_z')
-    )
+    """바닥 기준 로봇 최고점(m). URDF 정본에서 읽는다.
+
+    2026-12-04 전에는 base_link.stl(옛 차체 메시, 최고점 0.863 m)로 계산했다.
+    지금 URDF 에서 가장 높은 곳은 마스트 윗끝 mast_top_z(1.155 m)이고,
+    손잡이 하우징 윗면 handle_top_z 가 그다음이다.
+    """
+    return max(_xacro_property('mast_top_z'), _xacro_property('handle_top_z'))
 
 
 @pytest.mark.parametrize('mapper', ['static_mapper', 'dynamic_mapper'])
 def test_slice_covers_robot_height(mapper):
-    if not _stl_path().exists():
-        pytest.skip('vica_description/meshes/base_link.stl 없음')
+    if not _nvblox_in_costmaps():
+        pytest.skip('nvblox_layer 가 어느 costmap plugins 에도 없다(운영 미사용) — 다시 넣으면 이 계약이 산다')
 
     top = _robot_top_from_floor()
     max_height = _mapper(mapper)['esdf_slice_max_height']
@@ -130,8 +127,6 @@ def test_sensors_alone_cannot_cover_the_robot():
     LiDAR·카메라 높이가 로봇 최고점보다 낮은 한, 상부 보호는 slice 상한에만
     달려 있다. 센서 배치가 바뀌어 이 전제가 깨지면 위 계약도 다시 봐야 한다.
     """
-    if not _stl_path().exists():
-        pytest.skip('vica_description/meshes/base_link.stl 없음')
     top = _robot_top_from_floor()
     assert max(LASER_Z, CAMERA_Z) < top, (
         '센서가 로봇 최고점보다 높아졌다. slice 상한 계약의 전제를 재검토하라'
@@ -158,6 +153,8 @@ def test_nav2_subscribes_the_slice_that_this_mapping_type_publishes():
     costmap에 들어오지 않는데, 토픽은 정상 수신되므로 겉으로는 아무 문제가
     없어 보인다. 이 테스트가 그 조합을 막는다.
     """
+    if not _nvblox_in_costmaps():
+        pytest.skip('nvblox_layer 가 어느 costmap plugins 에도 없다(운영 미사용) — 다시 넣으면 이 계약이 산다')
     params = _overrides()['/**']['ros__parameters']
     mapping_type = params['mapping_type']
     topic = _nvblox_layer()['nvblox_map_slice_topic']
