@@ -42,6 +42,7 @@ from vica_interfaces.msg import RobotEvent, RobotFault, RobotHealth, RobotState
 
 from .agg_parser import adapter_reporting, from_status, is_ignored, worst_by_component
 from .event_deduplicator import EventDeduplicator, Observation
+from .event_log import EventLog
 from .fault_catalog import describe
 from .freshness import is_fresh_ns, sec_to_ns
 from .health_logic import ComponentProbe, evaluate, Fault, SafetyInput, UNKNOWN
@@ -99,6 +100,7 @@ class RobotHealthMonitorNode(Node):
         self.declare_parameter('robot_state_timeout_sec', 3.0)
         self.declare_parameter('diagnostics_timeout_sec', 5.0)
         self.declare_parameter('adapter_grace_sec', 30.0)
+        self.declare_parameter('event_log_dir', '')
         self.declare_parameter('map_frame', 'map')
         self.declare_parameter('base_frame', 'base_footprint')
         self.declare_parameter('component_names', [''])
@@ -132,6 +134,10 @@ class RobotHealthMonitorNode(Node):
                 self.get_parameter('raise_confirm_ticks').value
             ),
         )
+
+        # 고장 이력 파일. 못 적어도 감시는 계속한다(event_log.py).
+        self.event_log = EventLog(str(self.get_parameter('event_log_dir').value))
+        self._warn_log(self.event_log.start(self.get_clock().now().nanoseconds / 1e9))
 
         # ---- 입력 상태 -------------------------------------------------
         # 진단은 항목(name)별로 누적한다. 마지막 메시지 하나만 보관하면 ERROR 발행자와
@@ -418,8 +424,14 @@ class RobotHealthMonitorNode(Node):
 
         for event in events:
             self.pub_events.publish(self._to_event_msg(event))
+            self._warn_log(self.event_log.write(event, wall_sec))
 
         self.pub_health.publish(self._to_health_msg(snapshot, active))
+
+    def _warn_log(self, reason) -> None:
+        """고장 이력을 파일에 못 적었으면 한 번만 알린다."""
+        if reason:
+            self.get_logger().warn(f'고장 이력을 파일에 못 적었다 — 감시는 계속한다: {reason}')
 
     def _refresh_adapter_state(self, now_ns: int) -> bool:
         """어댑터가 지금 진단을 내고 있는지 보고, 살아 있으면 마지막 정상 시각을 적는다."""
