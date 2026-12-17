@@ -199,6 +199,7 @@ class MdrobotCanKeyboardKnobNode(Node):
         self.last_cmd_ns = None
 
         self.last_print_ns = None
+        self.last_print_active = False
         self.prev_rpm_mot1 = None
         self.prev_rpm_mot2 = None
         self.last_send_ns = None
@@ -586,9 +587,18 @@ class MdrobotCanKeyboardKnobNode(Node):
         # -------------------------
         # 디버그 출력
         # -------------------------
-        print_due = (
-            self.last_print_ns is None or
-            (now - self.last_print_ns) > sec_to_ns(0.2)
+        # 명령이 있거나 바퀴가 돌면 1초, 서 있으면 10초에 한 번. 바뀌는 순간은 바로.
+        # C++ motor_core.hpp 와 같은 규칙이다(parity 시험이 로그 줄까지 비교한다).
+        active = (
+            raw_linear_x != 0.0 or raw_angular_z != 0.0 or
+            rpm_mot1 != 0 or rpm_mot2 != 0
+        )
+        since_print = now - self.last_print_ns if self.last_print_ns is not None else 0
+        print_due = self.last_print_ns is None or (
+            since_print > sec_to_ns(0.2) and (
+                active != self.last_print_active or
+                since_print > sec_to_ns(1.0 if active else 10.0)
+            )
         )
         if print_due:
             self.get_logger().info(
@@ -599,6 +609,7 @@ class MdrobotCanKeyboardKnobNode(Node):
                 f'rpm MOT1/R={rpm_mot1:+4d}, MOT2/L={rpm_mot2:+4d}'
             )
             self.last_print_ns = now
+            self.last_print_active = active
 
     def mps_to_rpm(self, v_mps: float) -> float:
         circumference = 2.0 * math.pi * self.wheel_radius_m

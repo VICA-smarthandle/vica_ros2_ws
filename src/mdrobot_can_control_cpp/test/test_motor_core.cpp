@@ -285,3 +285,60 @@ TEST(IgnoreKnob, ratio_function)
   EXPECT_EQ(mdrobot::motor_speed_ratio_ignoring_knob(std::nullopt, T0, CMD_TIMEOUT_NS), 0.0);
   EXPECT_EQ(mdrobot::motor_speed_ratio_ignoring_knob(T0, T0 + CMD_TIMEOUT_NS + 1, CMD_TIMEOUT_NS), 0.0);
 }
+
+// ---------------------------------------------------------------- 상태 줄(로그) 간격
+
+namespace
+{
+// 30 Hz 로 seconds 초 돌리며 찍힌 상태 줄 수를 센다. cmd 는 매 주기 새로 들어온다.
+size_t status_lines(Harness & h, int64_t & t, double seconds, double linear_x)
+{
+  const size_t before = h.lines.size();
+  const int64_t step = sec_to_ns(1.0 / 30.0);
+  for (const int64_t end = t + sec_to_ns(seconds); t < end; t += step) {
+    h.core->now_fn = [now = t]() {return now;};
+    h.rx.push_back(knob_frame(100, 0));
+    h.core->on_cmd(linear_x, 0.0);
+    h.core->control_loop();
+  }
+  return h.lines.size() - before;
+}
+}  // namespace
+
+TEST(StatusLine, quiet_when_standing_once_a_second_when_driving)
+{
+  Harness h(/*link_failed=*/false);
+  int64_t t = T0 + RETRY_NS;
+  const size_t standing = status_lines(h, t, 60.0, 0.0);
+  EXPECT_GE(standing, 5u);
+  EXPECT_LE(standing, 7u);  // 예전: 약 270 줄
+  const size_t driving = status_lines(h, t, 10.0, 0.3);
+  EXPECT_GE(driving, 9u);
+  EXPECT_LE(driving, 11u);  // 예전: 약 45 줄
+}
+
+TEST(StatusLine, start_and_stop_are_logged_at_once)
+{
+  Harness h(/*link_failed=*/false);
+  int64_t t = T0 + RETRY_NS;
+  status_lines(h, t, 5.0, 0.0);
+  EXPECT_EQ(status_lines(h, t, 0.1, 0.3), 1u);
+  status_lines(h, t, 5.5, 0.3);
+  EXPECT_EQ(status_lines(h, t, 0.25, 0.0), 1u);
+}
+
+TEST(StatusLine, command_blocked_by_knob_is_still_visible)
+{
+  // "명령은 오는데 안 움직인다"를 로그로 볼 수 있어야 한다: 줄(knob)이 0 이어도 1초에 한 번.
+  Harness h(/*link_failed=*/false);
+  int64_t t = T0 + RETRY_NS;
+  const size_t before = h.lines.size();
+  for (int i = 0; i < 300; ++i, t += sec_to_ns(1.0 / 30.0)) {
+    h.core->now_fn = [now = t]() {return now;};
+    h.rx.push_back(knob_frame(0, 0));
+    h.core->on_cmd(0.3, 0.0);
+    h.core->control_loop();
+  }
+  EXPECT_EQ(last_rpm_mot1(h.sent), 0);
+  EXPECT_GE(h.lines.size() - before, 9u);
+}

@@ -50,6 +50,11 @@ robot_health_monitor_node:
     # 까지 떨어진 기록이 있다. 지연시키는 것은 '해소'뿐이고 '발생'은 즉시 알린다 —
     # 결함을 늦게 지우는 것은 안전한 방향이다.
     clear_confirm_ticks: 2
+    # 고장의 발생·악화·해소를 날짜별 파일로 남긴다(faults_YYYY-MM-DD.jsonl).
+    # /robot/events 는 지나가면 사라져, 녹화를 안 켠 날은 되짚을 수 없었다(2026-12-15).
+    # 재알림은 적지 않는다. 빈 글자("")면 저장하지 않는다.
+    # 보기: ros2 run vica_system_monitor vica_faults
+    event_log_dir: ~/vica_data/fault_log
     # "발생"도 연속 3 tick(3초) 관측돼야 알린다(2026-09-03). 임계값 언저리에서 1~2초
     # 튀는 주기 프로브가 발생/해소를 번갈아 내던 것을 막는다. 래치 결함(E-stop)은
     # 이 값과 무관하게 즉시 알린다.

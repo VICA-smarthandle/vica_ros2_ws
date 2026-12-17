@@ -16,7 +16,10 @@ def generate_launch_description():
                 "input_mode": "can_f1",
                 "can_iface": "can1",
                 "driver_response_id": 0x701,
-                "log_f1_frames": True,
+                # F1 원본 줄(초당 5줄)은 끈다. 하루 로그의 40 %를 차지해 진짜 경고가 묻혔다
+                # (2026-12-15). 누름·해제·원인·CAN 오류는 이 값과 무관하게 그대로 남는다.
+                # 원본이 필요하면 True 로 바꿔 다시 띄운다.
+                "log_f1_frames": False,
             }],
         ),
         Node(
