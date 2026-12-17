@@ -75,6 +75,7 @@ ekf_filter_node:
     ]
     odom0_differential: false
     odom0_relative: false
+    odom0_twist_rejection_threshold: 5.0   # 12-10 바퀴 속도 튐(12-09 4.99 m/s) 거부. 되돌리기: 이 줄 삭제
 
     # [이력] 2026-08-19 마스트 진동이 자이로 vyaw 를 흔든다고 보고 IMU 융합을
     # 껐다(02c1fae). 바퀴 단독 실주행에서 나아진 점이 없었고 지도 틀어짐이
