@@ -272,6 +272,7 @@ public:
   std::optional<int64_t> last_cmd_ns;
 
   std::optional<int64_t> last_print_ns;
+  bool last_print_active = false;
   std::optional<int64_t> prev_rpm_mot1;
   std::optional<int64_t> prev_rpm_mot2;
   std::optional<int64_t> last_send_ns;
@@ -522,7 +523,13 @@ public:
       last_send_ns = now;
     }
 
-    const bool print_due = !last_print_ns || (now - *last_print_ns) > sec_to_ns(0.2);
+    // 상태 줄. 명령이 있거나 바퀴가 돌면 1초, 서 있으면 10초에 한 번 찍는다. 둘 사이가 바뀌는
+    // 순간은 바로 찍는다. 예전 0.2초 고정은 하루 9만 줄(로그의 절반)이었다(2026-12-15).
+    const bool active = raw_linear_x != 0.0 || raw_angular_z != 0.0 || rpm_mot1 != 0 || rpm_mot2 != 0;
+    const int64_t since_print = last_print_ns ? now - *last_print_ns : 0;
+    const bool print_due = !last_print_ns ||
+      (since_print > sec_to_ns(0.2) &&
+      (active != last_print_active || since_print > sec_to_ns(active ? 1.0 : 10.0)));
     if (print_due) {
       // 아주 큰 명령값(1e200 등)은 한 줄이 수백 자가 된다 — 길이를 먼저 재서 자르지 않는다.
       const auto format = [&](char * buf, size_t size) {
@@ -539,6 +546,7 @@ public:
       format(line.data(), line.size() + 1);
       io.log_info(line);
       last_print_ns = now;
+      last_print_active = active;
     }
   }
 
