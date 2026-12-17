@@ -111,6 +111,7 @@ f.cmd_linear_x = 0.0
 f.cmd_angular_z = 0.0
 f.last_cmd_ns = None
 f.last_print_ns = None
+f.last_print_active = False
 f.prev_rpm_mot1 = None
 f.prev_rpm_mot2 = None
 f.last_send_ns = None
