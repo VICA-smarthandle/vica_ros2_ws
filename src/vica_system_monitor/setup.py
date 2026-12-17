@@ -32,6 +32,7 @@ setup(
             ' vica_system_monitor.robot_health_monitor_node:main',
             'external_diagnostics_node ='
             ' vica_system_monitor.external_diagnostics_node:main',
+            'vica_faults = vica_system_monitor.vica_faults:main',
         ],
     },
 )
